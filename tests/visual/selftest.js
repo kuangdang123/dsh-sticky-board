@@ -623,6 +623,56 @@ function frame() {
       selection.removeAllRanges()
     })
 
+    /* --------------------------- jump back to a note's source position */
+    await step('a note jumps back to its source position', async function () {
+      openPanel()
+      await sleep(80)
+      var DSN = window.__DSH_STICKY_BOARD__
+      assert(DSN && typeof DSN.jumpToOrigin === 'function', 'the jump helper is missing from the bundle')
+      var noteId = store.actions.addNote({
+        html: '<p>跳回去原文</p>',
+        text: '跳回去原文',
+        origin: { sessionId: 'session-jump', sessionTitle: '对话 C', turn: 4, nodeKey: 'message:4' },
+      })
+      await sleep(120)
+      var card = q('[data-note-id="' + noteId + '"]')
+      assert(card, 'the jumpable note card is missing')
+      var jumpAction = qa('button', card).filter(function (node) {
+        return node.getAttribute('aria-label') === t('note.jump')
+      })[0]
+      assert(jumpAction, 'the note card offers no jump action')
+
+      var flow = document.createElement('div')
+      flow.setAttribute('data-chat-flow', '')
+      var target = document.createElement('div')
+      target.setAttribute('data-chat-node-key', 'message:4')
+      target.textContent = '目标位置'
+      target.style.height = '40px'
+      flow.appendChild(target)
+      document.body.appendChild(flow)
+
+      var realCtx = DSN.ctx
+      var realBridgeGet = DSN.bridge.get
+      var opened = null
+      DSN.ctx = {
+        get: function (name) {
+          return name === 'uiWorkspace' ? { openSession: function (id) { opened = id } } : null
+        },
+      }
+      DSN.bridge.get = function () { return { sessionId: 'session-elsewhere' } }
+      try {
+        click(jumpAction)
+        await sleep(320)
+        assert(opened === 'session-jump', 'the source conversation never opened: ' + JSON.stringify(opened))
+        assert(target.classList.contains('dsn-jump-hit'), 'the origin node never flashed')
+      } finally {
+        DSN.ctx = realCtx
+        DSN.bridge.get = realBridgeGet
+        flow.remove()
+        store.actions.purgeNote(noteId)
+      }
+    })
+
     /* -------------------------------- chat selection surface (quote + save) */
     await step('chat surface offers quote and save actions', async function () {
       openPanel()

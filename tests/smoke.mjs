@@ -979,6 +979,58 @@ check('quoting a file note inserts the fenced snippet',
 DSN.bridge.insert = realBridgeInsert
 store.actions.purgeNote(fileNoteId)
 
+// ------------------------------ jump back to the origin --------------------
+const jumpLabel = ctx.locale.bind()('note.jump')
+const jumpNoteId = store.actions.addNote({
+  html: '<p>跳回去</p>',
+  text: '跳回去',
+  origin: { sessionId: 's-jump', sessionTitle: '对话 C', turn: 4, nodeKey: 'message:4' },
+})
+const stillNoteId = store.actions.addNote({ html: '<p>没有位置</p>', text: '没有位置' })
+flushSync(() => {})
+const jumpButtonIn = (card) => card
+  ? Array.prototype.slice.call(card.querySelectorAll('button'))
+    .filter((node) => node.getAttribute('aria-label') === jumpLabel)[0]
+  : null
+const jumpCard = window.document.querySelector('[data-note-id="' + jumpNoteId + '"]')
+const stillCard = window.document.querySelector('[data-note-id="' + stillNoteId + '"]')
+check('a note with a transcript origin offers a jump button', !!jumpButtonIn(jumpCard))
+check('a note without an origin hides the jump button', !jumpButtonIn(stillCard))
+const jumpFlags = [
+  DSN.jumpable({ origin: { file: { path: 'a.md' } } }),
+  DSN.jumpable({ origin: { sessionId: 's' } }),
+  DSN.jumpable({ origin: { sessionId: 's', turn: 2 } }),
+  DSN.jumpable({ origin: { sessionId: 's', nodeKey: 'message:1' } }),
+]
+check('only notes with a position are jumpable',
+  jumpFlags[0] === false && jumpFlags[1] === false && jumpFlags[2] === true && jumpFlags[3] === true,
+  JSON.stringify(jumpFlags) + ' typeof=' + typeof DSN.jumpable)
+
+const realCtx = DSN.ctx
+const realJumpBridgeGet = DSN.bridge.get
+let openedSession = ''
+DSN.ctx = { get: (name) => (name === 'uiWorkspace' ? { openSession: (id) => { openedSession = id } } : null) }
+DSN.bridge.get = () => ({ sessionId: 's-elsewhere' })
+const jumpedNode = window.document.createElement('div')
+jumpedNode.setAttribute('data-chat-node-key', 'message:4')
+let jumpScrolls = 0
+jumpedNode.scrollIntoView = () => { jumpScrolls += 1 }
+window.document.body.appendChild(jumpedNode)
+const jumpAction = jumpButtonIn(jumpCard)
+if (jumpAction) {
+  flushSync(() => { jumpAction.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+}
+await new Promise((resolve) => setTimeout(resolve, 180))
+check('jumping opens the source conversation', openedSession === 's-jump', JSON.stringify(openedSession))
+check('jumping scrolls the origin node into view and flashes it',
+  jumpScrolls === 1 && jumpedNode.classList.contains('dsn-jump-hit'),
+  'scrolls=' + jumpScrolls + ' class=' + jumpedNode.className)
+window.document.body.removeChild(jumpedNode)
+DSN.ctx = realCtx
+DSN.bridge.get = realJumpBridgeGet
+store.actions.purgeNote(jumpNoteId)
+store.actions.purgeNote(stillNoteId)
+
 // ------------------------------ the to-do view adds, ticks and removes -----
 const toDoLabels = ctx.locale.bind()
 store.getSnapshot().notes.forEach((note) => {
