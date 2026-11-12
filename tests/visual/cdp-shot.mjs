@@ -31,6 +31,7 @@ const url = arg('url', 'file:///D:/Desktop/dsh-sticky-board/tests/visual/index.h
 const out = arg('out', 'D:\\Desktop\\dsh-sticky-board\\tests\\visual\\cdp-shot.png')
 const waitFor = arg('wait', '')
 const clickTarget = arg('click', '')
+const settle = Number(arg('delay', '0'))
 const viewport = Number(arg('width', '1180'))
 const height = Number(arg('height', '880'))
 const port = 9400 + Math.floor(Math.random() * 200)
@@ -180,6 +181,9 @@ async function main() {
     return { ready: ${JSON.stringify(ready)}, chip: describe(node), surface: describe(surface) }
   })()`)
   if (clickReport) report.click = clickReport
+  // Optional settle time before capture, for shots that need an --eval-induced
+  // style or state to paint (the capture otherwise happens immediately).
+  if (settle > 0) await sleep(settle)
   const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   writeFileSync(out, Buffer.from(shot.data, 'base64'))
   process.stdout.write(`${JSON.stringify(report, null, 2)}\nwrote ${out}\n`)
