@@ -31,6 +31,7 @@ DSN.zh = {
   'note.copy': '复制',
   'note.insert': '插入到输入框',
   'note.quote': '引用到输入框',
+  'note.jump': '回到原文位置',
   'note.pin': '置顶',
   'note.unpin': '取消置顶',
   'note.edit': '编辑',
@@ -73,6 +74,7 @@ DSN.zh = {
   'status.quotedCopied': '当前没有可用的输入框，已复制原文',
   'status.fileQuoted': '已把文件片段插入输入框',
   'status.fileQuotedCopied': '当前没有可用的输入框，已复制文件片段',
+  'status.jumpMissing': '没找到原文位置：这段对话可能已被删除，或者还没加载出来',
   'status.noSession': '当前没有可插入的会话，已复制到剪贴板',
 
   'sync.idle': '本地',
@@ -132,6 +134,7 @@ DSN.en = {
   'note.copy': 'Copy',
   'note.insert': 'Insert into composer',
   'note.quote': 'Quote into composer',
+  'note.jump': 'Jump to the source',
   'note.pin': 'Pin',
   'note.unpin': 'Unpin',
   'note.edit': 'Edit',
@@ -174,6 +177,7 @@ DSN.en = {
   'status.quotedCopied': 'No composer available — copied the text instead',
   'status.fileQuoted': 'Inserted the file snippet into the composer',
   'status.fileQuotedCopied': 'No composer available — copied the file snippet instead',
+  'status.jumpMissing': 'Could not find that spot — the conversation may be gone, or the history has not loaded yet',
   'status.noSession': 'No chat to insert into — copied to the clipboard instead',
 
   'sync.idle': 'Local',

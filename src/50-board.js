@@ -913,6 +913,127 @@ DSN.TrashView = function TrashView(props) {
 }
 
 /* ------------------------------------------------------------------ *
+ * jumping back to the spot a note came from
+ * ------------------------------------------------------------------ */
+
+/** Budget for finding the origin node once the conversation is on screen. */
+var JUMP_WAIT_MS = 9000
+var JUMP_POLL_MS = 140
+var JUMP_PAGE_GAP_MS = 420
+var JUMP_MAX_PAGES = 18
+
+/** True when the note remembers an actual position inside a conversation. */
+function jumpable(note) {
+  var origin = note && note.origin ? note.origin : null
+  if (!origin || !origin.sessionId) return false
+  return !!(origin.nodeKey || origin.anchorKey || typeof origin.turn === 'number')
+}
+
+/** Locate the chat node that carries any of the origin's coordinates. */
+function findOriginNode(origin) {
+  if (typeof document === 'undefined') return null
+  var turn = typeof origin.turn === 'number' ? String(origin.turn) : null
+  var nodes = document.querySelectorAll('[data-chat-node-key], [data-chat-anchor-key], [data-chat-turn]')
+  for (var index = 0; index < nodes.length; index += 1) {
+    var element = nodes[index]
+    if (origin.nodeKey && element.getAttribute('data-chat-node-key') === origin.nodeKey) return element
+    if (origin.anchorKey && element.getAttribute('data-chat-anchor-key') === origin.anchorKey) return element
+    if (turn !== null && element.getAttribute('data-chat-turn') === turn) return element
+  }
+  return null
+}
+
+/**
+ * The chat keeps a window of history mounted; when the target turn is older,
+ * click the "load older" control in front of the flow until it appears.
+ */
+function pagingControl() {
+  if (typeof document === 'undefined') return null
+  var flow = document.querySelector('[data-chat-flow]')
+  if (!flow || !flow.firstElementChild) return null
+  var head = flow.firstElementChild
+  if (head.querySelector('[data-chat-node-key]')) return null
+  var button = head.tagName === 'BUTTON' ? head : head.querySelector('button')
+  if (!button || button.disabled) return null
+  return button
+}
+
+function flashOriginNode(element) {
+  if (!element || !element.classList) return
+  element.classList.add('dsn-jump-hit')
+  window.setTimeout(function () {
+    if (element.classList) element.classList.remove('dsn-jump-hit')
+  }, 2400)
+}
+
+/** Scroll the chat to the stored position, paging history in when needed. */
+DSN.revealOrigin = function (origin, t) {
+  var startedAt = Date.now()
+  var lastPageAt = 0
+  var pages = 0
+  function step() {
+    var element = findOriginNode(origin)
+    if (element) {
+      try {
+        element.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      } catch (error) {
+        try { element.scrollIntoView() } catch (fallback) { /* ignore */ }
+      }
+      flashOriginNode(element)
+      return
+    }
+    var now = Date.now()
+    if (now - startedAt > JUMP_WAIT_MS) {
+      DSN.toast((t || DSN.t)('status.jumpMissing'), 'error')
+      return
+    }
+    if (now - startedAt > 600 && pages < JUMP_MAX_PAGES && now - lastPageAt > JUMP_PAGE_GAP_MS) {
+      var button = pagingControl()
+      if (button) {
+        pages += 1
+        lastPageAt = now
+        try { button.click() } catch (error) { DSN.log('paging failed', error) }
+      }
+    }
+    window.setTimeout(step, JUMP_POLL_MS)
+  }
+  window.setTimeout(step, 40)
+}
+
+/**
+ * Open the conversation a note came from and reveal the exact spot. Returns
+ * false when there is nowhere to go (no stored position or no workspace API).
+ */
+DSN.jumpToOrigin = function (origin, t) {
+  if (!origin || !origin.sessionId) return false
+  var workspace = null
+  try {
+    workspace = DSN.ctx && typeof DSN.ctx.get === 'function' ? DSN.ctx.get('uiWorkspace') : null
+  } catch (error) {
+    workspace = null
+  }
+  var current = null
+  try {
+    current = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
+  } catch (error) {
+    current = null
+  }
+  if (!current || current.sessionId !== origin.sessionId) {
+    if (!workspace || typeof workspace.openSession !== 'function') return false
+    try {
+      workspace.openSession(origin.sessionId)
+    } catch (error) {
+      DSN.log('open session failed', error)
+      return false
+    }
+  }
+  DSN.revealOrigin(origin, t)
+  return true
+}
+
+DSN.jumpable = jumpable
+
+/* ------------------------------------------------------------------ *
  * note card
  * ------------------------------------------------------------------ */
 
@@ -1196,9 +1317,27 @@ function NoteCardInner(props) {
     if (typeof drag.end === 'function') drag.end()
   }
 
+  function jumpBack() {
+    var ok = false
+    try {
+      ok = DSN.jumpToOrigin(note.origin || null, t) === true
+    } catch (error) {
+      DSN.log('jump to origin failed', error)
+      ok = false
+    }
+    if (!ok) DSN.toast(t('status.jumpMissing'), 'error')
+  }
+
   var actions = editing
     ? null
     : h('div', { className: 'dsn-note-actions' },
+        jumpable(note)
+          ? h(BoardIconButton, {
+              icon: 'target',
+              label: t('note.jump'),
+              onClick: jumpBack,
+            })
+          : null,
         h(BoardIconButton, {
           icon: 'pin',
           label: note.pinned ? t('note.unpin') : t('note.pin'),
@@ -1743,6 +1882,21 @@ var BOARD_CSS = [
   '.dsn-note--trash { background: var(--dsw-alias-bg-module-platform, #f9fafb); }',
   '.dsn-note--trash .dsn-note-clamp { max-height: 4.65em; }',
   '.dsn-note--trash .dsn-note-actions { opacity: 1; transform: none; }',
+
+  /* a chat node we just jumped to flashes so the eye finds it */
+  '@keyframes dsn-jump-pulse {',
+  '  from { outline-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2f6fed) 78%, transparent); }',
+  '  to { outline-color: transparent; }',
+  '}',
+  '.dsn-jump-hit {',
+  '  outline: 2px solid transparent;',
+  '  outline-offset: 4px;',
+  '  border-radius: 10px;',
+  '  animation: dsn-jump-pulse 2.2s ease-out forwards;',
+  '}',
+  '@media (prefers-reduced-motion: reduce) {',
+  '  .dsn-jump-hit { animation: none; outline-color: transparent; }',
+  '}',
 
   /* section chip: name, count, overflow "…" button, inline editor */
   '.dsn-board-chip-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',

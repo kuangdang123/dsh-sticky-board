@@ -31,7 +31,9 @@ function chromeArgs(url, extra) {
     '--disable-extensions',
     `--user-data-dir=${profile}`,
     '--window-size=1280,900',
-    '--virtual-time-budget=20000',
+    // The suite runs ~20 s of scripted steps; keep plenty of headroom so the
+    // virtual clock never expires mid-run (expired budget = timers stop, hang).
+    '--virtual-time-budget=90000',
     '--allow-file-access-from-files',
     ...extra,
     url,
