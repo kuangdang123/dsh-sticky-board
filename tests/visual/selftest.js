@@ -180,7 +180,7 @@ function frame() {
     })
 
     /* ------------------------------------------------------ inline editor */
-    await step('card edit updates the note', async function () {
+    await step('card edit autosaves while typing', async function () {
       var card = cards()[0]
       assert(card, 'no card to edit')
       var id = card.getAttribute('data-note-id')
@@ -192,14 +192,24 @@ function frame() {
       var editor = card && card.querySelector('.dsn-note-edit .dsn-editor')
       assert(editor, 'edit editor did not appear')
       setEditable(editor, '<p>EDITED-BY-SELFTEST</p>')
-      await sleep(220)
-      var saveButton = card.querySelector('.dsn-note-editbar .dsn-btn-primary')
-      assert(saveButton, 'no save button in the inline editor bar')
-      assert(!saveButton.disabled, 'save button is disabled after typing')
-      click(saveButton)
-      await sleep(200)
+      // editor debounce (120 ms) + autosave pause (650 ms)
+      await sleep(1100)
       var note = snapshot().notes.filter(function (item) { return item.id === id })[0]
-      assert(note && note.html.indexOf('EDITED-BY-SELFTEST') >= 0, 'note html not updated')
+      assert(note && note.html.indexOf('EDITED-BY-SELFTEST') >= 0,
+        'typing alone did not store the edit')
+      card = cards().filter(function (node) { return node.getAttribute('data-note-id') === id })[0]
+      assert(card && card.querySelector('.dsn-note-edit .dsn-editor'),
+        'autosave closed the editor instead of keeping it open')
+      var hint = card.querySelector('.dsn-note-editbar .dsn-composer-hint')
+      assert(hint && hint.textContent === t('note.autosaved'),
+        'autosave status reads: ' + (hint ? hint.textContent : 'none'))
+      var doneButton = card.querySelector('.dsn-note-editbar button')
+      assert(doneButton && doneButton.textContent.trim() === t('note.done'),
+        'edit bar should offer 完成, got: ' + (doneButton ? doneButton.textContent : 'none'))
+      click(doneButton)
+      await sleep(220)
+      card = cards().filter(function (node) { return node.getAttribute('data-note-id') === id })[0]
+      assert(card && !card.querySelector('.dsn-note-edit'), 'editor stayed open after 完成')
     })
 
     /* -------------------------------------------------- keyboard shortcuts */

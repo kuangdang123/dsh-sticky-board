@@ -1095,6 +1095,60 @@ check('a note without to-dos still shows the to-do chip', !!taskChip,
 store.actions.purgeNote(plainCardId)
 if (seededList) store.actions.purgeNote(seededList.id)
 
+// ------------------------------------------------ autosave while editing ---
+const autosaveId = store.actions.addNote({ html: '<p>自动保存前</p>', text: '自动保存前' })
+flushSync(() => {})
+const autosaveCard = window.document.querySelector('[data-note-id="' + autosaveId + '"]')
+const autosaveEditLabel = ctx.locale.bind()('note.edit')
+const autosaveEditButton = autosaveCard
+  ? Array.prototype.slice.call(autosaveCard.querySelectorAll('button'))
+    .filter((node) => node.getAttribute('aria-label') === autosaveEditLabel)[0]
+  : null
+check('a note card exposes the edit action', !!autosaveEditButton)
+if (autosaveEditButton) {
+  flushSync(() => {
+    autosaveEditButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  })
+}
+const autosaveEditor = window.document.querySelector(
+  '[data-note-id="' + autosaveId + '"] .dsn-note-edit [contenteditable="true"]')
+check('the inline editor opens', !!autosaveEditor)
+if (autosaveEditor) {
+  autosaveEditor.focus()
+  autosaveEditor.innerHTML = '<p>自动保存版</p>'
+  flushSync(() => {
+    autosaveEditor.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  // editor debounce (120 ms) + autosave pause (650 ms)
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+}
+const autosavedNote = store.getSnapshot().notes.filter((note) => note.id === autosaveId)[0]
+check('typing alone saves the note without pressing save',
+  !!autosavedNote && (autosavedNote.html || '').indexOf('自动保存版') >= 0,
+  autosavedNote && autosavedNote.html)
+const autosaveBar = window.document.querySelector('[data-note-id="' + autosaveId + '"] .dsn-note-editbar')
+const autosaveHint = autosaveBar ? autosaveBar.querySelector('.dsn-composer-hint') : null
+check('the editor says it saved itself',
+  !!autosaveHint && autosaveHint.textContent === ctx.locale.bind()('note.autosaved'),
+  autosaveHint && autosaveHint.textContent)
+const autosaveButtons = autosaveBar
+  ? Array.prototype.slice.call(autosaveBar.querySelectorAll('button'))
+  : []
+check('the edit bar offers only 完成',
+  autosaveButtons.length === 1 &&
+  autosaveButtons[0].textContent.trim() === ctx.locale.bind()('note.done'),
+  autosaveButtons.map((node) => node.textContent.trim()).join(' | '))
+check('the editor stayed open through the save',
+  !!window.document.querySelector('[data-note-id="' + autosaveId + '"] .dsn-note-edit'))
+if (autosaveButtons.length === 1) {
+  flushSync(() => {
+    autosaveButtons[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  })
+}
+check('完成 closes the editor',
+  !window.document.querySelector('[data-note-id="' + autosaveId + '"] .dsn-note-edit'))
+store.actions.purgeNote(autosaveId)
+
 // --------------------------------------- one way to add a section ----------
 const addLabel = ctx.locale.bind()('section.add')
 const addControls = Array.prototype.slice
