@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.0
+
+改便签内容时边写边存：不再有「保存修改」，停手就落盘。
+
+### 新增
+
+- **编辑即时自动保存**：卡片进入编辑后，改动以 650 ms 防抖写回 store（编辑器自身还有 120 ms 的输入防抖），编辑器底部实时显示「自动保存中… / 已自动保存」；不再需要点保存按钮。
+- **只留「完成」**：编辑栏由一个「完成」按钮收起编辑器（`Ctrl+Enter` 同效），因为内容在打字时已经保存。内容被清空时不覆盖原便签，底部提示「内容为空，保留原便签」。
+- **收尾兜底**：点「完成」/ `Ctrl+Enter` 时先读一次编辑器里的最新 HTML 再写（编辑器自己的防抖可能还压着最后几笔）；关闭面板、切换分区、把便签拖走导致卡片卸载时，也会先把待写入的草稿落地。
+
+### 工程
+
+- `NOTE_AUTOSAVE_MS = 650`，`NoteCardInner` 新增 `saveState`（idle / pending / saved / empty）、`saveTimerRef`、`pendingDraftRef`、`savedDraftRef`、`editRootRef` 与 `writeDraft` / `commitDraft` / `flushDraft` / `stopEditing`。
+- 真实 Chrome 测试的进程超时从 60 s 提到 180 s（可用 `DSH_CHROME_TIMEOUT_MS` 覆盖）：这台机器上无头 Chrome 冷启动就能超过一分钟，之前会直接 `ETIMEDOUT`。
+- 测试：jsdom 冒烟 171 项（新增 7 项：编辑按钮、编辑器打开、打字即存、状态文案、只剩完成、编辑器不被关掉、完成后关闭）、真实 Chrome 38 项 × 亮/暗两套主题（「card edit autosaves while typing」替换原来的保存按钮用例）。
+
 ## 1.6.0
 
 便签能自己走回原处：从对话里划词存下的便签，卡片上多一个「回到原文位置」，点一下切回那个会话并滚到当时那一轮。

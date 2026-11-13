@@ -45,10 +45,15 @@ function toUrl(query) {
   return `file:///${path}?${query}`
 }
 
+// Headless Chrome cold start on a busy desktop machine can take over a minute
+// (a trivial --dump-dom took 82 s here), so the process deadline is generous and
+// can be raised further with DSH_CHROME_TIMEOUT_MS.
+const chromeTimeout = Number(process.env.DSH_CHROME_TIMEOUT_MS || 180000)
+
 function runDump(query) {
   const result = spawnSync(chrome, chromeArgs(toUrl(query), ['--dump-dom']), {
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: chromeTimeout,
     maxBuffer: 64 * 1024 * 1024,
   })
   if (result.error) throw result.error
