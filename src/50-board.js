@@ -53,6 +53,10 @@ var BOARD_NOTE_MIME = 'application/x-dsn-note'
 var BOARD_DRAG_HTML_BUDGET = 64 * 1024
 var BOARD_DRAG_TEXT_LIMIT = 2000
 
+/* Inline note edits commit themselves; the pause is long enough not to write on
+ * every keystroke, short enough that the store is current when the eye moves. */
+var NOTE_AUTOSAVE_MS = 650
+
 function boardDragHtml(note) {
   var html = note.html || DSN.textToHtml(note.text || '')
   if (!html) return ''
@@ -1048,6 +1052,16 @@ function NoteCardInner(props) {
   var editPair = React.useState(null)
   var draft = editPair[0]
   var setDraft = editPair[1]
+  /* Inline edits save themselves: `saveState` only drives the little status
+     line, while `saveTimerRef`/`pendingDraftRef`/`savedDraftRef` keep the
+     debounced write, the newest draft and what the store already holds. */
+  var savePair = React.useState('idle')
+  var saveState = savePair[0]
+  var setSaveState = savePair[1]
+  var saveTimerRef = React.useRef(null)
+  var pendingDraftRef = React.useRef(null)
+  var savedDraftRef = React.useRef(null)
+  var editRootRef = React.useRef(null)
   var expandPair = React.useState(false)
   var expanded = expandPair[0]
   var setExpanded = expandPair[1]
@@ -1121,24 +1135,85 @@ function NoteCardInner(props) {
       boardPrevent(event)
       boardStop(event)
     }
-    setDraft(note.html || '')
+    var current = note.html || ''
+    savedDraftRef.current = current
+    pendingDraftRef.current = current
+    setSaveState('idle')
+    setDraft(current)
   }
 
-  function cancelEdit() {
-    setDraft(null)
+  /** Write one draft to the store; empty bodies never wipe the existing note. */
+  function writeDraft(html) {
+    var next = typeof html === 'string' ? html : ''
+    if (boardIsEmptyHtml(next)) return false
+    if (savedDraftRef.current === next) return false
+    savedDraftRef.current = next
+    store.actions.updateNote(note.id, { html: next, text: boardHtmlText(next) })
+    return true
   }
 
-  function saveEdit() {
-    if (typeof draft !== 'string') return
-    if (boardIsEmptyHtml(draft)) return
-    store.actions.updateNote(note.id, { html: draft, text: boardHtmlText(draft) })
+  function commitDraft(html) {
+    var wrote = writeDraft(html)
+    if (wrote) setSaveState('saved')
+    else if (boardIsEmptyHtml(html)) setSaveState('empty')
+    return wrote
+  }
+
+  /** Flush whatever is buffered — used by the debounce, Ctrl+Enter and unmount. */
+  function flushDraft() {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    var pending = pendingDraftRef.current
+    if (typeof pending !== 'string') return false
+    pendingDraftRef.current = null
+    return commitDraft(pending)
+  }
+
+  /* The editor debounces its own change events, so the very last keystrokes
+     would be lost when the editor unmounts; read the live DOM first. */
+  function readLiveDraft() {
+    var root = editRootRef.current
+    var node = root ? root.querySelector('[contenteditable="true"]') : null
+    if (!node) return null
+    try {
+      return DSN.sanitizeHtml(node.innerHTML)
+    } catch (error) {
+      DSN.log('reading the live editor failed', error)
+      return null
+    }
+  }
+
+  function stopEditing() {
+    var live = readLiveDraft()
+    if (typeof live === 'string') pendingDraftRef.current = live
+    flushDraft()
     setDraft(null)
-    DSN.toast(t('note.updated'), 'info')
   }
 
   function changeDraft(html) {
-    setDraft(typeof html === 'string' ? html : '')
+    var next = typeof html === 'string' ? html : ''
+    setDraft(next)
+    pendingDraftRef.current = next
+    setSaveState('pending')
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(flushDraft, NOTE_AUTOSAVE_MS)
   }
+
+  /* A note can vanish from the board mid-edit (section switch, panel close,
+     trash); flush the last draft instead of losing it. */
+  React.useEffect(function () {
+    return function () {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      var pending = pendingDraftRef.current
+      pendingDraftRef.current = null
+      if (typeof pending === 'string') writeDraft(pending)
+    }
+  }, [])
 
   function togglePin() {
     store.actions.togglePin(note.id)
@@ -1373,18 +1448,25 @@ function NoteCardInner(props) {
         }))
 
   var body = editing
-    ? h('div', { className: 'dsn-note-edit', 'data-dsn-nodrag': '1' },
+    ? h('div', { className: 'dsn-note-edit', 'data-dsn-nodrag': '1', ref: editRootRef },
         h(DSN.Editor, {
           value: draft,
           onChange: changeDraft,
-          onSubmit: saveEdit,
+          onSubmit: stopEditing,
           placeholder: t('board.editPlaceholder'),
           autoFocus: true,
           minHeight: 88,
           t: t,
         }),
         h('div', { className: 'dsn-note-editbar' },
-          h('span', { className: 'dsn-composer-hint' }, t('composer.saveHint')),
+          h('span', { className: 'dsn-composer-hint' },
+            saveState === 'pending'
+              ? t('note.autosaving')
+              : saveState === 'saved'
+                ? t('note.autosaved')
+                : saveState === 'empty'
+                  ? t('note.keepContent')
+                  : t('note.autosaveHint')),
           h('button', {
             type: 'button',
             className: 'dsn-btn dsn-btn-tiny',
@@ -1392,20 +1474,9 @@ function NoteCardInner(props) {
             onPointerDown: boardPrevent,
             onClick: function (event) {
               boardPrevent(event)
-              cancelEdit()
+              stopEditing()
             },
-          }, h('span', null, t('note.cancel'))),
-          h('button', {
-            type: 'button',
-            className: 'dsn-btn dsn-btn-tiny dsn-btn-primary',
-            'data-dsn-nodrag': '1',
-            disabled: boardIsEmptyHtml(draft),
-            onPointerDown: boardPrevent,
-            onClick: function (event) {
-              boardPrevent(event)
-              saveEdit()
-            },
-          }, h('span', null, t('note.save')))))
+          }, h('span', null, t('note.done')))))
     : h('div', { className: 'dsn-note-body' },
         h('div', {
           className: 'dsn-note-clamp' +
