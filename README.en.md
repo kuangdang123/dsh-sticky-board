@@ -12,6 +12,7 @@ A sticky-note board for the DeepSeek Harness Web GUI: capture something from a c
 - **Save a whole reply.** The icon row under a finished assistant reply (copy, 👍, 👎, …) gains a notes button that saves the entire reply body, tables and code included, rather than only the selected sentence.
 - **Save a rendered image.** Right-clicking an image in the conversation offers **Save to notes** next to copy / download / show in folder. The bytes are stored as a data URL, so the image survives a reload.
 - **The board itself.** The notes icon at the top-right of the session header (leftmost in that row) opens a floating panel you can type into directly; `Alt+Shift+N` toggles it.
+- **Edits save themselves.** Clicking edit on a card no longer asks for a save step: the text is stored as you type (about 0.65 s after you stop), the editor footer reports "Saving… / Saved automatically", and the only button left is **Done** to close the editor (`Ctrl+Enter` does the same). Closing the panel, switching sections or dragging the note away flushes the last keystrokes first.
 - **Sections.** An inbox plus custom sections; drag notes between sections, drag to reorder, drag to the trash zone.
 - **Trash.** Deleting is soft: restore, delete permanently, or empty the trash.
 - **Priorities.** Every card carries a priority pill (urgent / high / normal / low, normal by default); clicking it opens a themed menu. Cards are colour-coded, the toolbar can filter by priority, and sorting can switch from time to priority while time stays the default.
@@ -35,7 +36,7 @@ A sticky-note board for the DeepSeek Harness Web GUI: capture something from a c
 | --- | --- |
 | `Alt+Shift+N` | Open / close the notes panel |
 | `Alt+Shift+S` | Save the current selection as a note |
-| `Ctrl/Cmd+Enter` | Save the note being edited |
+| `Ctrl/Cmd+Enter` | Finish editing (the content is already saved) |
 
 ## Install
 
@@ -62,7 +63,7 @@ On page load the client GETs `/dsh-sticky-board/data` and merges the file with t
 
 ```sh
 node build.mjs          # concatenate src/*.js -> client.js
-node tests/smoke.mjs    # jsdom integration smoke test (164 checks)
+node tests/smoke.mjs    # jsdom integration smoke test (171 checks)
 node tests/host.mjs     # Host half: route, file writes, corruption recovery, directory adoption (39 checks)
 node tests/sync.mjs     # browser <-> file end-to-end sync (18 checks)
 node tests/browser.mjs  # real Chrome end-to-end self-test (38 checks, light and dark)
