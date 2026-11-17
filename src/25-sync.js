@@ -106,6 +106,15 @@
     var comments = unionById(newer.comments, older.comments)
     comments.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0) })
     merged.comments = comments
+    /* Version history is a union too: two machines editing the same note each
+     * collect their own windows, and neither set should be discarded. */
+    var mineHistory = DSN.normalizeHistory(newer.history)
+    var theirHistory = DSN.normalizeHistory(older.history)
+    var versions = unionById(mineHistory.versions, theirHistory.versions)
+    versions.sort(function (a, b) { return a.at - b.at })
+    if (versions.length > DSN.MAX_VERSIONS) versions = versions.slice(versions.length - DSN.MAX_VERSIONS)
+    var started = Math.max(mineHistory.startedAt || 0, theirHistory.startedAt || 0)
+    merged.history = { startedAt: started > 0 ? started : null, versions: versions }
     return merged
   }
 

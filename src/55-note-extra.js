@@ -635,7 +635,8 @@
         h('div', { className: 'dsn-sheet-body' },
           safe ? h('div', { className: 'dsn-sheet-content' }, h(DSN.Content, { html: safe, kind: note.kind })) : null,
           h(DSN.TaskList, { store: store, t: t, note: note, sheet: true }),
-          h(DSN.CommentThread, { store: store, t: t, note: note }))))
+          h(DSN.CommentThread, { store: store, t: t, note: note }),
+          typeof DSN.HistoryPanel === 'function' ? h(DSN.HistoryPanel, { store: store, t: t, note: note }) : null)))
   }
 
   /* ------------------------------------------------------------------ *

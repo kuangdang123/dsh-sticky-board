@@ -293,6 +293,31 @@
         if (trigger) trigger.click()
       }, 300)
     }
+    // `?scene=history` opens a note whose ten-minute batches produced versions,
+    // with the history section expanded, so the screenshot shows old snapshots.
+    if (scene === 'history' && designNote) {
+      var historyNow = Date.now()
+      store.actions.updateNote(designNote.id, {
+        history: {
+          startedAt: historyNow - 3 * 60 * 1000,
+          versions: [
+            { id: 'ver-a', at: historyNow - 47 * 60 * 1000, title: '设计目标', kind: 'text', priority: 'normal', tasks: [],
+              html: '<p>三个验收点：随手记、分类整理、跨会话复用。</p>', text: '三个验收点：随手记、分类整理、跨会话复用。' },
+            { id: 'ver-b', at: historyNow - 26 * 60 * 1000, title: '设计目标', kind: 'text', priority: 'high', tasks: [],
+              html: '<p>补上分类整理和跨会话复用，卡片要能拖到输入框。</p>', text: '补上分类整理和跨会话复用，卡片要能拖到输入框。' },
+            { id: 'ver-c', at: historyNow - 12 * 60 * 1000, title: '设计目标', kind: 'text', priority: 'high',
+              tasks: [{ id: 'ver-task-1', text: '评论线程', done: true }, { id: 'ver-task-2', text: '跨会话验证', done: false }],
+              html: '<p>再加上优先级、待办清单和评论，评论要能出现在独立窗口里。</p>',
+              text: '再加上优先级、待办清单和评论，评论要能出现在独立窗口里。' },
+          ],
+        },
+      })
+      store.actions.setDetail(designNote.id)
+      setTimeout(function () {
+        var historyHead = document.querySelector('.dsn-history-head')
+        if (historyHead) historyHead.click()
+      }, 320)
+    }
     var size = String(params.get('panel') || '').split('x')
     if (size.length === 2) {
       var panelWidth = parseInt(size[0], 10)
