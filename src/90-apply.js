@@ -104,6 +104,13 @@ DSN.apply = function (ctx) {
     track(DSN.installSync({ store: store, t: dsnTranslate }))
   }
 
+  /* --------------------- version history sweeper --------------------- */
+  // Archives a note's batch window once its ten minutes are up, even when the
+  // user wandered off without touching the note again.
+  if (typeof DSN.installHistory === 'function') {
+    track(DSN.installHistory({ store: store, t: dsnTranslate }))
+  }
+
   /* --------------------- session header launcher --------------------- */
   // The entrance lives in the Session header's right-aligned utilities row,
   // leftmost of every plugin/host button there (order -20).

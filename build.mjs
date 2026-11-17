@@ -21,6 +21,7 @@ const ORDER = [
   '45-panel.js',
   '50-board.js',
   '55-note-extra.js',
+  '58-history.js',
   '60-capture.js',
   '65-drop.js',
   '68-float.js',

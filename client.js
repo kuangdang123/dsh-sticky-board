@@ -555,6 +555,17 @@ DSN.MAX_TASKS = 60
 DSN.MAX_TASK_TEXT = 200
 DSN.MAX_COMMENTS = 80
 DSN.MAX_COMMENT_HTML = 4000
+/**
+ * Version history is batched instead of per-keystroke: the first edit opens a
+ * window, every change until the window closes lands in ONE version, and the
+ * version body is simply the note as it stood when the window shut. Ten minutes
+ * per window keeps a day of tinkering down to a handful of snapshots.
+ */
+DSN.HISTORY_WINDOW_MS = 10 * 60 * 1000
+DSN.HISTORY_TICK_MS = 20000
+DSN.MAX_VERSIONS = 20
+DSN.MAX_VERSION_HTML = 120000
+DSN.MAX_HISTORY_HTML = 400000
 /** Detached note windows: how many may float at once, and their size bounds. */
 DSN.MAX_FLOATERS = 8
 DSN.FLOAT_W = 360
@@ -671,6 +682,53 @@ function normalizeOrigin(item) {
   return origin
 }
 
+/**
+ * One archived version of a note. `at` is when the batch window it belongs to
+ * closed, not when each keystroke happened.
+ */
+function normalizeVersion(item) {
+  if (!item || typeof item !== 'object') return null
+  var id = typeof item.id === 'string' && item.id ? item.id : null
+  var at = Number(item.at)
+  if (!id || !isFinite(at) || at <= 0) return null
+  var html = typeof item.html === 'string' ? item.html.slice(0, DSN.MAX_VERSION_HTML) : ''
+  var text = typeof item.text === 'string' && item.text
+    ? item.text.slice(0, 20000)
+    : (typeof DSN.htmlToText === 'function' ? DSN.htmlToText(html) : '')
+  return {
+    id: id,
+    at: Math.round(at),
+    html: html,
+    text: text,
+    title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
+    kind: typeof item.kind === 'string' ? item.kind : 'text',
+    priority: DSN.PRIORITY_RANK[item.priority] === undefined ? DSN.DEFAULT_PRIORITY : item.priority,
+    tasks: normalizeTaskList(item.tasks),
+  }
+}
+
+/** `{ startedAt, versions }` — the open window plus every closed one, oldest first. */
+function normalizeHistory(item) {
+  var started = Number(item && item.startedAt)
+  var raw = Array.isArray(item && item.versions) ? item.versions : []
+  var versions = []
+  var seen = {}
+  for (var i = 0; i < raw.length; i += 1) {
+    var version = normalizeVersion(raw[i])
+    if (!version || seen[version.id]) continue
+    seen[version.id] = true
+    versions.push(version)
+  }
+  versions.sort(function (a, b) { return a.at - b.at })
+  if (versions.length > DSN.MAX_VERSIONS) versions = versions.slice(versions.length - DSN.MAX_VERSIONS)
+  return {
+    startedAt: isFinite(started) && started > 0 ? Math.round(started) : null,
+    versions: versions,
+  }
+}
+
+DSN.normalizeVersion = normalizeVersion
+DSN.normalizeHistory = normalizeHistory
 DSN.normalizeTaskList = normalizeTaskList
 DSN.normalizeCommentList = normalizeCommentList
 DSN.normalizeOrigin = normalizeOrigin
@@ -712,6 +770,7 @@ DSN.normalizeState = function (raw, t) {
       priority: DSN.PRIORITY_RANK[item.priority] === undefined ? DSN.DEFAULT_PRIORITY : item.priority,
       tasks: normalizeTaskList(item.tasks),
       comments: normalizeCommentList(item.comments),
+      history: normalizeHistory(item.history),
     }
   }) : []
 
@@ -840,6 +899,75 @@ DSN.createStore = function (options) {
     return update(function (current) {
       return Object.assign({}, current, { notes: current.notes.map(mapFn) })
     })
+  }
+
+  /* --------------------------- version history ------------------------ */
+
+  /**
+   * The note as it stands right now, frozen into a version. Because history is
+   * batched, this is what the note looked like when its window closed — not a
+   * replay of individual keystrokes.
+   */
+  function versionOf(note, at) {
+    return normalizeVersion({
+      id: DSN.uid('ver'),
+      at: at,
+      html: note.html,
+      text: note.text,
+      title: note.title,
+      kind: note.kind,
+      priority: note.priority,
+      tasks: note.tasks,
+    })
+  }
+
+  /** Drop the oldest versions until count and total html sit inside the caps. */
+  function trimVersions(versions) {
+    var list = versions.slice()
+    var budget = 0
+    for (var i = 0; i < list.length; i += 1) budget += (list[i].html || '').length
+    while (list.length > 1 && (list.length > DSN.MAX_VERSIONS || budget > DSN.MAX_HISTORY_HTML)) {
+      budget -= (list[0].html || '').length
+      list.shift()
+    }
+    return list
+  }
+
+  function appendVersion(history, note, at) {
+    var versions = history.versions.slice()
+    var snapshot = versionOf(note, at)
+    if (!snapshot) return history
+    var last = versions[versions.length - 1]
+    if (last && last.html === snapshot.html && last.title === snapshot.title) return history
+    versions.push(snapshot)
+    return { startedAt: null, versions: trimVersions(versions) }
+  }
+
+  /**
+   * An edit is about to be applied. If the open window already ran its ten
+   * minutes, archive the pre-edit state and start a fresh window; otherwise the
+   * edit simply joins the window that is already open.
+   */
+  function touchHistory(note) {
+    var now = Date.now()
+    var history = DSN.normalizeHistory(note.history)
+    if (history.startedAt === null) return { startedAt: now, versions: history.versions }
+    if (now - history.startedAt < DSN.HISTORY_WINDOW_MS) return history
+    var closed = appendVersion(history, note, history.startedAt + DSN.HISTORY_WINDOW_MS)
+    return { startedAt: now, versions: closed.versions }
+  }
+
+  /** Archive a window whose time is up, even if nobody edited again. */
+  function closeHistory(note, now) {
+    var history = DSN.normalizeHistory(note.history)
+    if (history.startedAt === null) return null
+    if (now - history.startedAt < DSN.HISTORY_WINDOW_MS) return null
+    return appendVersion(history, note, history.startedAt + DSN.HISTORY_WINDOW_MS)
+  }
+
+  function historyDue(note, now) {
+    var history = DSN.normalizeHistory(note && note.history)
+    return history.startedAt !== null && now - history.startedAt >= DSN.HISTORY_WINDOW_MS
   }
 
   /* ------------------------------ actions ---------------------------- */
@@ -1063,6 +1191,7 @@ DSN.createStore = function (options) {
         priority: DSN.PRIORITY_RANK[input.priority] === undefined ? DSN.DEFAULT_PRIORITY : input.priority,
         tasks: normalizeTaskList(input.tasks),
         comments: normalizeCommentList(input.comments),
+        history: normalizeHistory(input.history),
       }
       var notes = state.notes.slice()
       if (notes.length >= DSN.MAX_NOTES) {
@@ -1087,6 +1216,8 @@ DSN.createStore = function (options) {
           if (input.text === undefined) next.text = DSN.htmlToText(next.html)
         }
         if (input.text !== undefined) next.text = String(input.text)
+        var touchesBody = input.html !== undefined || input.text !== undefined || input.title !== undefined
+        if (touchesBody && input.history === undefined) next.history = touchHistory(note)
         return next
       })
     },
@@ -1151,7 +1282,7 @@ DSN.createStore = function (options) {
       var next = DSN.PRIORITY_RANK[priority] === undefined ? DSN.DEFAULT_PRIORITY : priority
       withNotes(function (note) {
         if (note.id !== noteId || note.priority === next) return note
-        return Object.assign({}, note, { priority: next, updatedAt: Date.now() })
+        return Object.assign({}, note, { priority: next, updatedAt: Date.now(), history: touchHistory(note) })
       })
     },
     /* -------------------- checklist --------------------- */
@@ -1165,7 +1296,7 @@ DSN.createStore = function (options) {
         if (tasks.length >= DSN.MAX_TASKS) return note
         taskId = DSN.uid('task')
         tasks.push({ id: taskId, text: value, done: false })
-        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() })
+        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
       })
       return taskId
     },
@@ -1180,7 +1311,7 @@ DSN.createStore = function (options) {
           found = true
           return Object.assign({}, task, { text: value })
         })
-        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() }) : note
+        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) }) : note
       })
     },
     toggleTask: function (noteId, taskId) {
@@ -1192,7 +1323,7 @@ DSN.createStore = function (options) {
           found = true
           return Object.assign({}, task, { done: !task.done })
         })
-        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() }) : note
+        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) }) : note
       })
     },
     removeTask: function (noteId, taskId) {
@@ -1200,7 +1331,7 @@ DSN.createStore = function (options) {
         if (note.id !== noteId) return note
         var tasks = (note.tasks || []).filter(function (task) { return task.id !== taskId })
         if (tasks.length === (note.tasks || []).length) return note
-        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() })
+        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
       })
     },
     /** Drop every finished item so a long checklist can be reset in one click. */
@@ -1209,7 +1340,7 @@ DSN.createStore = function (options) {
         if (note.id !== noteId) return note
         var tasks = (note.tasks || []).filter(function (task) { return !task.done })
         if (tasks.length === (note.tasks || []).length) return note
-        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() })
+        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
       })
     },
     /* -------------------- comments ---------------------- */
@@ -1246,6 +1377,64 @@ DSN.createStore = function (options) {
         if (comments.length === (note.comments || []).length) return note
         return Object.assign({}, note, { comments: comments, updatedAt: Date.now() })
       })
+    },
+    /* -------------------- version history ---------------- */
+    /**
+     * Archive every window whose ten minutes are up. Called by the sweeper every
+     * few seconds and before the page hides, so a note left alone still gets its
+     * version. Returns how many notes were archived.
+     */
+    flushHistory: function () {
+      var now = Date.now()
+      var due = state.notes.some(function (note) { return historyDue(note, now) })
+      if (!due) return 0
+      var count = 0
+      withNotes(function (note) {
+        var history = closeHistory(note, now)
+        if (!history) return note
+        count += 1
+        return Object.assign({}, note, { history: history })
+      })
+      return count
+    },
+    /** Put a version's body back. The state it replaces is archived first, so a rollback is itself undoable. */
+    restoreVersion: function (noteId, versionId) {
+      var restored = null
+      withNotes(function (note) {
+        if (note.id !== noteId || restored) return note
+        var history = DSN.normalizeHistory(note.history)
+        var version = null
+        for (var i = 0; i < history.versions.length; i += 1) {
+          if (history.versions[i].id === versionId) { version = history.versions[i]; break }
+        }
+        if (!version) return note
+        var now = Date.now()
+        var archived = appendVersion(history, note, now)
+        restored = version
+        return Object.assign({}, note, {
+          html: version.html,
+          text: version.text,
+          title: version.title,
+          kind: version.kind,
+          priority: version.priority,
+          tasks: version.tasks.map(function (task) { return Object.assign({}, task) }),
+          updatedAt: now,
+          history: { startedAt: now, versions: archived.versions },
+        })
+      })
+      return restored
+    },
+    removeVersion: function (noteId, versionId) {
+      var removed = false
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var history = DSN.normalizeHistory(note.history)
+        var versions = history.versions.filter(function (version) { return version.id !== versionId })
+        if (versions.length === history.versions.length) return note
+        removed = true
+        return Object.assign({}, note, { history: { startedAt: history.startedAt, versions: versions } })
+      })
+      return removed
     },
     /** Move a note into `sectionId`, placing it before `beforeId` when given. */
     moveNote: function (noteId, sectionId, beforeId) {
@@ -1508,6 +1697,15 @@ DSN.storeId = DSN.uid('store')
     var comments = unionById(newer.comments, older.comments)
     comments.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0) })
     merged.comments = comments
+    /* Version history is a union too: two machines editing the same note each
+     * collect their own windows, and neither set should be discarded. */
+    var mineHistory = DSN.normalizeHistory(newer.history)
+    var theirHistory = DSN.normalizeHistory(older.history)
+    var versions = unionById(mineHistory.versions, theirHistory.versions)
+    versions.sort(function (a, b) { return a.at - b.at })
+    if (versions.length > DSN.MAX_VERSIONS) versions = versions.slice(versions.length - DSN.MAX_VERSIONS)
+    var started = Math.max(mineHistory.startedAt || 0, theirHistory.startedAt || 0)
+    merged.history = { startedAt: started > 0 ? started : null, versions: versions }
     return merged
   }
 
@@ -7894,7 +8092,8 @@ if (typeof DSN.addCss === 'function') DSN.addCss('board', BOARD_CSS)
         h('div', { className: 'dsn-sheet-body' },
           safe ? h('div', { className: 'dsn-sheet-content' }, h(DSN.Content, { html: safe, kind: note.kind })) : null,
           h(DSN.TaskList, { store: store, t: t, note: note, sheet: true }),
-          h(DSN.CommentThread, { store: store, t: t, note: note }))))
+          h(DSN.CommentThread, { store: store, t: t, note: note }),
+          typeof DSN.HistoryPanel === 'function' ? h(DSN.HistoryPanel, { store: store, t: t, note: note }) : null)))
   }
 
   /* ------------------------------------------------------------------ *
@@ -8233,6 +8432,256 @@ if (typeof DSN.addCss === 'function') DSN.addCss('board', BOARD_CSS)
     '.dsn-filter-toggle:focus-visible { outline: 2px solid var(--dsw-alias-interactive-bg-hover-accent, #b9c6f5); outline-offset: -1px; }',
   ].join('\n'))
 })()
+
+/* ================= 58-history.js ================= */
+/* ------------------------------------------------------------------ *
+ * Version history for a single note.
+ *
+ * Edits are batched: the first edit opens a ten-minute window, everything
+ * changed inside it lands in ONE version, and the version body is the note as
+ * it stood when the window shut. A note you keep editing all afternoon ends up
+ * with a handful of snapshots instead of thousands of keystroke frames.
+ *
+ * The panel lives at the bottom of the note sheet and stays collapsed until it
+ * is asked for, so normal reading is unchanged.
+ * ------------------------------------------------------------------ */
+
+;(function () {
+  'use strict'
+
+  DSN.addStrings({
+    'history.title': '历史版本',
+    'history.count': '{count} 个版本',
+    'history.empty': '还没有历史版本。第一次修改后，10 分钟内的改动会归并成一个版本。',
+    'history.pending': '正在记录：还有 {minutes} 分钟归档',
+    'history.soon': '正在记录：即将归档',
+    'history.restore': '恢复',
+    'history.restoreHint': '用这个版本覆盖当前内容（当前内容会先存成一个版本）',
+    'history.copy': '复制',
+    'history.remove': '删除',
+    'history.removeHint': '删除这个版本',
+    'history.restored': '已恢复到这个版本',
+    'history.restoreFailed': '这个版本已经不在了',
+    'history.copied': '已复制这个版本的内容',
+    'history.copyFailed': '复制失败，当前浏览器不允许写入剪贴板',
+    'history.removed': '已删除这个版本',
+    'history.tasks': '{done}/{total} 待办',
+    'history.byFile': '文件预览',
+  }, {
+    'history.title': 'History',
+    'history.count': '{count} versions',
+    'history.empty': 'No versions yet. After the first edit, everything within ten minutes becomes one version.',
+    'history.pending': 'Recording — archived in {minutes} min',
+    'history.soon': 'Recording — about to archive',
+    'history.restore': 'Restore',
+    'history.restoreHint': 'Replace the note with this version (the current content is saved first)',
+    'history.copy': 'Copy',
+    'history.remove': 'Delete',
+    'history.removeHint': 'Delete this version',
+    'history.restored': 'Restored that version',
+    'history.restoreFailed': 'That version is gone',
+    'history.copied': 'Copied that version',
+    'history.copyFailed': 'Copy failed — this browser blocked the clipboard',
+    'history.removed': 'Deleted that version',
+    'history.tasks': '{done}/{total} to-dos',
+    'history.byFile': 'File preview',
+  })
+
+  function historyPrevent(event) {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault()
+  }
+
+  function historyStop(event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+  }
+
+  function excerptOf(version) {
+    var text = String(version.text || '').replace(/\s+/g, ' ').trim()
+    if (!text) return ''
+    return text.length > 90 ? text.slice(0, 90) + '…' : text
+  }
+
+  function minutesLeft(history) {
+    if (history.startedAt === null) return -1
+    var left = history.startedAt + DSN.HISTORY_WINDOW_MS - Date.now()
+    return left <= 0 ? 0 : Math.ceil(left / 60000)
+  }
+
+  function copyVersion(version, t) {
+    try {
+      var result = DSN.copyRich(version.html || '', version.text || '')
+      if (result && typeof result.then === 'function') {
+        result.then(function () {
+          DSN.toast(t('history.copied'), 'success')
+        }, function () {
+          DSN.toast(t('history.copyFailed'), 'error')
+        })
+        return
+      }
+      var ok = result !== false
+      DSN.toast(t(ok ? 'history.copied' : 'history.copyFailed'), ok ? 'success' : 'error')
+    } catch (error) {
+      DSN.log('history copy failed', error)
+      DSN.toast(t('history.copyFailed'), 'error')
+    }
+  }
+
+  DSN.HistoryPanel = function HistoryPanel(props) {
+    var React = DSN.React
+    var store = props.store
+    var t = props.t || DSN.fallbackT
+    var note = props.note
+    var openState = React.useState(false)
+    var open = openState[0]
+    var setOpen = openState[1]
+    var history = DSN.normalizeHistory(note.history)
+    var versions = history.versions.slice().sort(function (a, b) { return b.at - a.at })
+    var left = minutesLeft(history)
+
+    function toggle() {
+      setOpen(!open)
+    }
+
+    function restore(version) {
+      var done = store.actions.restoreVersion(note.id, version.id)
+      DSN.toast(t(done ? 'history.restored' : 'history.restoreFailed'), done ? 'success' : 'error')
+    }
+
+    function remove(version) {
+      var done = store.actions.removeVersion(note.id, version.id)
+      if (done) DSN.toast(t('history.removed'), 'success')
+    }
+
+    var head = [
+      h('span', { key: 'icon', className: 'dsn-history-chevron' + (open ? ' is-open' : '') }, h(DSN.Icon, { name: 'chevron', size: 10 })),
+      h('span', { key: 'title', className: 'dsn-history-title' }, t('history.title')),
+      versions.length
+        ? h('span', { key: 'count', className: 'dsn-history-count' }, t('history.count', { count: versions.length }))
+        : null,
+      left >= 0
+        ? h('span', {
+          key: 'pending',
+          className: 'dsn-history-pending',
+          title: t('history.pending', { minutes: left }),
+        }, left === 0 ? t('history.soon') : t('history.pending', { minutes: left }))
+        : null,
+    ]
+
+    var rows = null
+    if (open) {
+      rows = versions.length
+        ? versions.map(function (version) {
+          var done = (version.tasks || []).filter(function (task) { return task.done }).length
+          var total = (version.tasks || []).length
+          return h('div', { key: version.id, className: 'dsn-history-row' },
+            h('div', { className: 'dsn-history-rowhead' },
+              h('span', { className: 'dsn-history-when' }, DSN.formatAge(version.at, t)),
+              h('span', { className: 'dsn-history-excerpt', title: excerptOf(version) }, excerptOf(version) || t('detail.title')),
+              total ? h('span', { className: 'dsn-history-tasks' }, t('history.tasks', { done: done, total: total })) : null),
+            h('div', { className: 'dsn-history-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsn-history-btn is-primary',
+                title: t('history.restoreHint'),
+                onClick: function (event) { historyPrevent(event); historyStop(event); restore(version) },
+              }, t('history.restore')),
+              h('button', {
+                type: 'button',
+                className: 'dsn-history-btn',
+                onClick: function (event) { historyPrevent(event); historyStop(event); copyVersion(version, t) },
+              }, t('history.copy')),
+              h('button', {
+                type: 'button',
+                className: 'dsn-history-btn is-danger',
+                title: t('history.removeHint'),
+                onClick: function (event) { historyPrevent(event); historyStop(event); remove(version) },
+              }, t('history.remove'))))
+        })
+        : h('p', { className: 'dsn-history-empty' }, t('history.empty'))
+    }
+
+    return h('div', { className: 'dsn-history' + (open ? ' is-open' : ''), 'data-dsn-history': '1' },
+      h('button', {
+        type: 'button',
+        className: 'dsn-history-head',
+        'aria-expanded': open ? 'true' : 'false',
+        onClick: function (event) { historyPrevent(event); historyStop(event); toggle() },
+      }, head),
+      rows ? h('div', { className: 'dsn-history-body' }, rows) : null)
+  }
+
+  /**
+   * Commit windows whose ten minutes elapsed with no further edit. Polls while
+   * the board is open and flushes once more when the page is hidden or closed,
+   * so a note that was edited and then abandoned still gets its version.
+   */
+  DSN.installHistory = function (options) {
+    var store = options && options.store
+    if (!store || !store.actions || typeof store.actions.flushHistory !== 'function') return function () {}
+    var disposed = false
+
+    function sweep() {
+      if (disposed) return
+      try {
+        store.actions.flushHistory()
+      } catch (error) {
+        DSN.log('history sweep failed', error)
+      }
+    }
+
+    var timer = setInterval(sweep, DSN.HISTORY_TICK_MS)
+    if (timer && typeof timer.unref === 'function') timer.unref()
+
+    function onHide() {
+      if (document.visibilityState === 'hidden') sweep()
+    }
+
+    window.addEventListener('pagehide', sweep)
+    document.addEventListener('visibilitychange', onHide)
+    sweep()
+
+    return function dispose() {
+      disposed = true
+      clearInterval(timer)
+      window.removeEventListener('pagehide', sweep)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }
+
+  DSN.addCss('extra', [
+    /* ------------------------- version history ------------------------ */
+    '.dsn-history { margin-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l3, rgba(0,0,0,0.08)); padding-top: 8px; }',
+    '.dsn-history-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 2px;',
+    '  border: 0; background: transparent; text-align: left; cursor: pointer; border-radius: 7px;',
+    '  font: inherit; color: var(--dsw-alias-label-secondary, #586273); }',
+    '.dsn-history-head:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.05)); }',
+    '.dsn-history-head:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #3b6ef6); outline-offset: 1px; }',
+    '.dsn-history-chevron { display: inline-flex; align-items: center; transition: transform 120ms ease; opacity: 0.7; }',
+    '.dsn-history-chevron.is-open { transform: rotate(180deg); }',
+    '.dsn-history-title { font-size: 11.5px; font-weight: 600; }',
+    '.dsn-history-count { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a929e); }',
+    '.dsn-history-pending { margin-left: auto; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #8a929e);',
+    '  padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2, rgba(15,17,21,0.04)); }',
+    '.dsn-history-body { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 2px; }',
+    '.dsn-history-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px;',
+    '  background: var(--dsw-alias-bg-layer-2, rgba(15,17,21,0.035)); }',
+    '.dsn-history-rowhead { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; }',
+    '.dsn-history-when { flex: 0 0 auto; font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #8a929e); }',
+    '.dsn-history-excerpt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;',
+    '  font-size: 11.5px; color: var(--dsw-alias-label-primary, #1f2329); }',
+    '.dsn-history-tasks { flex: 0 0 auto; font-size: 10px; color: var(--dsw-alias-label-tertiary, #8a929e); }',
+    '.dsn-history-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }',
+    '.dsn-history-btn { border: 0; background: transparent; padding: 2px 6px; border-radius: 6px; cursor: pointer;',
+    '  font: inherit; font-size: 11px; color: var(--dsw-alias-label-secondary, #586273); }',
+    '.dsn-history-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.06));',
+    '  color: var(--dsw-alias-label-primary, #1f2329); }',
+    '.dsn-history-btn.is-primary { color: var(--dsw-alias-state-business-primary, #3b6ef6); font-weight: 600; }',
+    '.dsn-history-btn.is-danger { font-size: 10.5px; color: var(--dsw-alias-label-tertiary, #8a929e); }',
+    '.dsn-history-btn.is-danger:hover { color: var(--dsw-alias-label-error, #d83931); }',
+    '.dsn-history-empty { margin: 0; padding: 4px 2px 2px; font-size: 11px; line-height: 1.5;',
+    '  color: var(--dsw-alias-label-tertiary, #8a929e); }',
+  ].join('\n'))
+})();
 
 /* ================= 60-capture.js ================= */
 /* ------------------------------------------------------------------ *
@@ -11461,6 +11910,13 @@ DSN.apply = function (ctx) {
   // profile-owned JSON document served by the Host half.
   if (typeof DSN.installSync === 'function') {
     track(DSN.installSync({ store: store, t: dsnTranslate }))
+  }
+
+  /* --------------------- version history sweeper --------------------- */
+  // Archives a note's batch window once its ten minutes are up, even when the
+  // user wandered off without touching the note again.
+  if (typeof DSN.installHistory === 'function') {
+    track(DSN.installHistory({ store: store, t: dsnTranslate }))
   }
 
   /* --------------------- session header launcher --------------------- */
