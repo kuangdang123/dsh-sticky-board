@@ -18,6 +18,10 @@ DSH Web UI 的便签插件：**随手记**下对话里的内容，**跨会话搬
 | --- | --- |
 | ![下拉菜单](assets/menus-light.png) | ![窗口评论](assets/float-comments.png) |
 
+| 历史版本（亮） | 历史版本（暗） |
+| --- | --- |
+| ![历史版本](assets/history-light.png) | ![历史版本暗色](assets/history-dark.png) |
+
 更多截图：`assets/`（`screenshots.json` 是插件市场的截图清单）。
 
 ## 功能
@@ -29,6 +33,7 @@ DSH Web UI 的便签插件：**随手记**下对话里的内容，**跨会话搬
 - **图片右键存便签**：在对话里渲染出来的图片上右键，菜单里除了「复制图片 / 下载 / 在文件夹中显示」，还多一项「存入便签」——图片按 data URL 存进便签，刷新页面后依然在。
 - **面板随手记**：会话标题栏右上角的便签图标（**在这一排按钮的最左边**，其它插件的按钮在它右边）打开悬浮面板，直接写、直接存；也支持 `Alt+Shift+N`。
 - **编辑即时保存**：点卡片上的编辑按钮改内容时不用再找「保存修改」——边写边自动存（停手约 0.65 秒即落盘），编辑器底部实时写着「自动保存中… / 已自动保存」；只剩一个「完成」按钮用来收起编辑器（`Ctrl+Enter` 也是收起）。关闭面板、切分区、把便签拖走时，会先把最后几笔写完再走。
+- **历史版本**：便签改了什么都不用担心。第一次修改时开一个 10 分钟的窗口，窗口内的所有改动（正文、优先级、待办）只归并成**一个**版本；再改就重新计时，不改也会在窗口到点时自动归档。详情浮层底部的「历史版本」里可以展开看每个版本的时间与摘要，一键**恢复**（覆盖前会先把当前内容也存成一个版本，所以恢复本身也能回退）、**复制**或**删除**；顶部还会写着还有几分钟归档。版本按便签本地保存、跨设备同步时按 id 并集合并。
 - **分区**：收件箱 + 自定义分区，便签可在分区之间拖动归档，也可拖动排序、拖进回收站。
 - **优先级**：每张便签卡片头部有一个优先级胶囊（紧急 / 高 / 普通 / 低，默认「普通」），点一下弹出一列选项即可改；卡片顶部按颜色区分（红 / 蓝 / 灰 / 浅灰），工具栏可按优先级筛选，排序也可从「时间」切成「优先级」，默认仍是时间排序。
 - **主题化下拉菜单**：排序、优先级筛选、卡片上的优先级选择都用与面板同一套设计 token 的下拉菜单（浮层挂到 `body`，不会被面板裁切；支持 ↑ / ↓ / Enter / Esc 与外部点击关闭），不再是系统原生的 `select`。
@@ -84,14 +89,14 @@ plugin_manager action=install_bundle target=<本仓库的绝对路径>
 
 ```powershell
 node build.mjs            # 拼接 src/*.js -> client.js
-node tests/smoke.mjs      # jsdom 集成冒烟测试（171 项）
+node tests/smoke.mjs      # jsdom 集成冒烟测试（190 项）
 node tests/host.mjs       # Host 半：数据路由 / 文件落盘 / 损坏恢复 / 目录迁移认领（39 项）
 node tests/sync.mjs       # 浏览器 ⇄ 文件 端到端同步（18 项）
-node tests/browser.mjs    # 真实 Chrome 端到端自测（38 项 × 亮/暗两套主题）
+node tests/browser.mjs    # 真实 Chrome 端到端自测（39 项 × 亮/暗两套主题）
 node tests/browser.mjs --dark
 ```
 
-`tests/visual/index.html` 是可视化调试台（`?theme=dark`、`?scene=trash|search|empty|tasks|sheet|floatcomments|menu`、`?chip=1`、`?surface=1`、`?drop=1`、`?float=1`、`?panel=520x800`、`?panel=0` 隐藏面板只留对话、`?debugcss=1`、`?selftest=1`、`?diag=1`、`?host=1` 用假 fetch 模拟已落盘）。`tests/visual/vendor/` 里是离线运行所需的 React 18 UMD 构建与 DSH 的 `design-platform.css` 副本，只为调试台服务，不参与插件构建。
+`tests/visual/index.html` 是可视化调试台（`?theme=dark`、`?scene=trash|search|empty|tasks|sheet|floatcomments|floats|menu|history`、`?chip=1`、`?surface=1`、`?drop=1`、`?float=1`、`?panel=520x800`、`?panel=0` 隐藏面板只留对话、`?debugcss=1`、`?selftest=1`、`?diag=1`、`?host=1` 用假 fetch 模拟已落盘）。`tests/visual/vendor/` 里是离线运行所需的 React 18 UMD 构建与 DSH 的 `design-platform.css` 副本，只为调试台服务，不参与插件构建。
 
 想看**真实**的落盘状态，用 `node tests/visual/serve.mjs --port=8791` 起一个把 `index.html` 与真实数据路由一起挂上的小服务器，再打开 `http://127.0.0.1:8791/index.html?panel=520x800`：页面走真正的 HTTP，底部状态药丸会显示「已保存」，`notes.json` 落在该次启动的临时 profile 目录里。
 
