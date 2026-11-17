@@ -212,6 +212,52 @@ function frame() {
       assert(card && !card.querySelector('.dsn-note-edit'), 'editor stayed open after 完成')
     })
 
+    /* ------------------------------------------------------- history */
+    await step('a ten-minute window becomes one restorable version', async function () {
+      var DSN = window.__DSH_STICKY_BOARD__
+      assert(DSN && typeof DSN.HISTORY_WINDOW_MS === 'number', 'the history window constant is missing')
+      var realWindow = DSN.HISTORY_WINDOW_MS
+      DSN.HISTORY_WINDOW_MS = 300
+      var id = store.actions.addNote({ html: '<p>历史版本一</p>', text: '历史版本一' })
+      await sleep(60)
+      try {
+        store.actions.updateNote(id, { html: '<p>历史版本二</p>', text: '历史版本二' })
+        await sleep(400)
+        var flushed = store.actions.flushHistory()
+        assert(flushed >= 1, 'the sweeper archived nothing')
+        var archived = DSN.normalizeHistory(noteById(id).history)
+        assert(archived.versions.length === 1, 'expected one batched version, got ' + archived.versions.length)
+        assert(archived.versions[0].html.indexOf('历史版本二') >= 0, 'the archived body is wrong')
+        assert(archived.startedAt === null, 'the window should close after archiving')
+        store.actions.updateNote(id, { html: '<p>历史版本三</p>', text: '历史版本三' })
+        openPanel()
+        store.actions.setDetail(id)
+        await sleep(260)
+        var panel = qa('[data-dsn-history]')[0]
+        assert(panel, 'the sheet did not render the history section')
+        var head = panel.querySelector('.dsn-history-head')
+        assert(head && head.getAttribute('aria-expanded') === 'false', 'the history section should start collapsed')
+        click(head)
+        await sleep(220)
+        var rows = qa('[data-dsn-history] .dsn-history-row')
+        assert(rows.length === 1, 'expected one row, got ' + rows.length)
+        assert(rows[0].textContent.indexOf('历史版本二') >= 0, 'the row excerpt is wrong')
+        var restoreButton = Array.prototype.slice.call(rows[0].querySelectorAll('button'))
+          .filter(function (node) { return node.textContent.trim() === t('history.restore') })[0]
+        assert(restoreButton, 'the row offers no 恢复 button')
+        click(restoreButton)
+        await sleep(200)
+        assert(noteById(id).html.indexOf('历史版本二') >= 0, 'restoring did not bring the old body back')
+        var afterRestore = DSN.normalizeHistory(noteById(id).history)
+        assert(afterRestore.versions.length === 2, 'the replaced body was not archived (got ' + afterRestore.versions.length + ')')
+      } finally {
+        DSN.HISTORY_WINDOW_MS = realWindow
+        store.actions.setDetail(null)
+        store.actions.purgeNote(id)
+        await sleep(120)
+      }
+    })
+
     /* -------------------------------------------------- keyboard shortcuts */
     await step('Escape closes the panel', async function () {
       openPanel()

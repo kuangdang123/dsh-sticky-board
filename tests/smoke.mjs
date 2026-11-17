@@ -1149,6 +1149,75 @@ check('完成 closes the editor',
   !window.document.querySelector('[data-note-id="' + autosaveId + '"] .dsn-note-edit'))
 store.actions.purgeNote(autosaveId)
 
+// --------------------------------------------- version history ---------------
+// Windows batch the edits; a shrunk window keeps this check quick.
+const HISTORY_REAL_WINDOW = DSN.HISTORY_WINDOW_MS
+DSN.HISTORY_WINDOW_MS = 250
+const historyId = store.actions.addNote({ html: '<p>第一版</p>', text: '第一版' })
+flushSync(() => {})
+const historyNote = () => store.getSnapshot().notes.filter((note) => note.id === historyId)[0]
+const historyOf = () => DSN.normalizeHistory(historyNote().history)
+check('a fresh note carries no versions', historyOf().versions.length === 0)
+store.actions.updateNote(historyId, { html: '<p>第一版改</p>', text: '第一版改' })
+check('the first edit opens a batch window', typeof historyOf().startedAt === 'number')
+check('an edit inside the window is not a version yet', historyOf().versions.length === 0)
+await new Promise((resolve) => setTimeout(resolve, 300))
+const flushedCount = store.actions.flushHistory()
+check('an elapsed window is archived by the sweeper', flushedCount >= 1, String(flushedCount))
+const archivedHistory = historyOf()
+check('the archived version holds the batched body',
+  archivedHistory.versions.length === 1 && archivedHistory.versions[0].html.indexOf('第一版改') >= 0,
+  archivedHistory.versions.length ? archivedHistory.versions[0].html : 'none')
+check('the window closes once archived', archivedHistory.startedAt === null)
+const firstVersionId = archivedHistory.versions.length ? archivedHistory.versions[0].id : ''
+store.actions.updateNote(historyId, { html: '<p>第三版</p>', text: '第三版' })
+const restoredVersion = store.actions.restoreVersion(historyId, firstVersionId)
+check('restoring a version brings its body back',
+  !!restoredVersion && historyNote().html.indexOf('第一版改') >= 0, historyNote().html)
+check('the state being replaced is archived first', historyOf().versions.length === 2,
+  String(historyOf().versions.length))
+check('a rollback opens a fresh window', typeof historyOf().startedAt === 'number')
+check('an unknown version cannot be restored', store.actions.restoreVersion(historyId, 'nope') === null)
+store.actions.updateNote(historyId, { html: '<p>第四版</p>', text: '第四版' })
+store.actions.setDetail(historyId)
+flushSync(() => {})
+const historyPanel = document.querySelector('[data-dsn-history]')
+check('the note sheet renders the history section', !!historyPanel)
+const historyToggle = historyPanel ? historyPanel.querySelector('.dsn-history-head') : null
+check('the history section starts collapsed',
+  !!historyToggle && historyToggle.getAttribute('aria-expanded') === 'false')
+if (historyToggle) {
+  flushSync(() => {
+    historyToggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  })
+}
+const historyRows = Array.prototype.slice.call(document.querySelectorAll('[data-dsn-history] .dsn-history-row'))
+check('expanding lists one row per version', historyRows.length === 2, String(historyRows.length))
+const historyRestoreLabel = ctx.locale.bind()('history.restore')
+const rowButton = (row) => (row
+  ? Array.prototype.slice.call(row.querySelectorAll('button'))
+    .filter((node) => node.textContent.trim() === historyRestoreLabel)[0]
+  : null)
+const targetRow = historyRows.filter((row) => row.textContent.indexOf('第一版改') >= 0)[0]
+check('a version row shows the excerpt it archived', !!targetRow)
+const targetButton = rowButton(targetRow)
+check('every version row offers 恢复', !!targetButton)
+if (targetButton) {
+  flushSync(() => {
+    targetButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  })
+}
+check('clicking 恢复 puts that version back', historyNote().html.indexOf('第一版改') >= 0, historyNote().html)
+const versionIds = historyOf().versions.map((version) => version.id)
+check('a version can be deleted', store.actions.removeVersion(historyId, versionIds[0]) === true)
+check('deleting a version shrinks the list', historyOf().versions.length === versionIds.length - 1)
+check('versions survive a document round-trip', DSN.normalizeHistory(
+  DSN.normalizeState(JSON.parse(JSON.stringify(store.getSnapshot()))).notes
+    .filter((note) => note.id === historyId)[0].history).versions.length === historyOf().versions.length)
+store.actions.setDetail(null)
+store.actions.purgeNote(historyId)
+DSN.HISTORY_WINDOW_MS = HISTORY_REAL_WINDOW
+
 // --------------------------------------- one way to add a section ----------
 const addLabel = ctx.locale.bind()('section.add')
 const addControls = Array.prototype.slice
