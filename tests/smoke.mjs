@@ -1217,6 +1217,14 @@ check('versions survive a document round-trip', DSN.normalizeHistory(
 store.actions.setDetail(null)
 store.actions.purgeNote(historyId)
 DSN.HISTORY_WINDOW_MS = HISTORY_REAL_WINDOW
+const styleText = DSN.cssText()
+check('the history styles do not replace earlier chunks',
+  styleText.indexOf('.dsn-history-row') >= 0 &&
+  styleText.indexOf('.dsn-prio--pick') >= 0 &&
+  styleText.indexOf('.dsn-task-check') >= 0 &&
+  styleText.indexOf('.dsn-comment-input') >= 0 &&
+  styleText.indexOf('.dsn-select') >= 0,
+  String(styleText.length))
 
 // --------------------------------------- one way to add a section ----------
 const addLabel = ctx.locale.bind()('section.add')

@@ -212,7 +212,7 @@
     }
   }
 
-  DSN.addCss('extra', [
+  DSN.addCss('history', [
     /* ------------------------- version history ------------------------ */
     '.dsn-history { margin-top: 12px; border-top: 0.5px solid var(--dsw-alias-border-l3, rgba(0,0,0,0.08)); padding-top: 8px; }',
     '.dsn-history-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 2px;',
