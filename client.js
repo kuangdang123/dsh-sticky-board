@@ -12043,9 +12043,14 @@ DSN.apply = function (ctx) {
     }
     return filled
   }
+  // The catalog and the workspace accounting arrive over separate wires, so a
+  // single early pass can find neither; three spaced passes cover the gap and
+  // every pass is idempotent (it only writes a workspace a note is missing).
   track(ctx.effect(function () {
-    var timer = setTimeout(backfillSources, 1500)
-    return function () { clearTimeout(timer) }
+    var timers = [1200, 4200, 11000].map(function (delay) {
+      return setTimeout(backfillSources, delay)
+    })
+    return function () { timers.forEach(function (timer) { clearTimeout(timer) }) }
   }, 'dsh-sticky-board: source workspace backfill'))
 
   /* --------------------------- floating panel ------------------------ */
