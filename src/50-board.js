@@ -859,11 +859,11 @@ function BoardTrashItem(props) {
     h('div', { className: 'dsn-note-body' },
       h('div', { className: 'dsn-note-clamp' },
         h(DSN.Content, { html: safeHtml, kind: note.kind }))),
-    note.source && note.source.sessionTitle
+    note.source && (note.source.sessionTitle || note.source.workspaceTitle)
       ? h('div', { className: 'dsn-note-foot' },
-          h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+          h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
             h(DSN.Icon, { name: 'note', size: 11 }),
-            h('span', null, t('list.source', { name: note.source.sessionTitle }))))
+            h('span', null, t('list.source', { name: DSN.sourceName(note.source) }))))
       : null)
 }
 
@@ -1552,10 +1552,10 @@ function NoteCardInner(props) {
         },
           h(DSN.Icon, { name: 'quote', size: 11 }),
           h('span', null, commentCount ? t('comment.title') + ' ' + commentCount : t('comment.title'))),
-        note.source && note.source.sessionTitle
-          ? h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+        note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+          ? h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
               h(DSN.Icon, { name: 'note', size: 11 }),
-              h('span', null, t('list.source', { name: note.source.sessionTitle })))
+              h('span', null, t('list.source', { name: DSN.sourceName(note.source) })))
           : null)))
 }
 

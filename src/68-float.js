@@ -261,9 +261,9 @@
         : null)
 
     var foot = h('div', { className: 'dsn-float-foot' },
-      h('span', { className: 'dsn-float-source' },
-        note.source && note.source.sessionTitle
-          ? t('list.source', { name: note.source.sessionTitle })
+      h('span', { className: 'dsn-float-source', title: DSN.sourceTooltip(note.source) },
+        note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+          ? t('list.source', { name: DSN.sourceName(note.source) })
           : DSN.formatAge(note.updatedAt, t)),
     )
 

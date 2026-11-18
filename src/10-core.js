@@ -253,6 +253,79 @@ DSN.formatAge = function (timestamp, t) {
     : date.getFullYear() + '/' + month + '/' + dayOfMonth
 }
 
+/**
+ * Which workspace a Session belongs to.
+ *
+ * Two client services carry the data: `sessions.list` maps a Session id to its
+ * `workspaceId`, and `workspaces.list` maps that id to a title and a path.
+ * Both are optional — a Host that exposes neither (or an older build) simply
+ * leaves the source chip showing the Session title on its own.
+ */
+DSN.workspaceOfSession = function (sessionId) {
+  if (!sessionId || !DSN.ctx || typeof DSN.ctx.get !== 'function') return null
+  try {
+    var sessions = DSN.ctx.get('sessions')
+    var sessionList = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+      ? sessions.list.getSnapshot()
+      : null
+    var summary = sessionList && sessionList.byId ? sessionList.byId[sessionId] : null
+    var workspaceId = summary && summary.workspaceId ? summary.workspaceId : null
+    if (!workspaceId) return null
+    var workspaces = DSN.ctx.get('workspaces')
+    var workspaceList = workspaces && workspaces.list && typeof workspaces.list.getSnapshot === 'function'
+      ? workspaces.list.getSnapshot()
+      : null
+    var items = workspaceList && Array.isArray(workspaceList.items) ? workspaceList.items : []
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i] && items[i].id === workspaceId) {
+        return {
+          workspaceId: workspaceId,
+          workspaceTitle: typeof items[i].title === 'string' ? items[i].title : '',
+          workspacePath: typeof items[i].path === 'string' ? items[i].path : '',
+        }
+      }
+    }
+    return { workspaceId: workspaceId, workspaceTitle: '', workspacePath: '' }
+  } catch (error) {
+    DSN.log('workspace lookup failed', error)
+    return null
+  }
+}
+
+/** A Session's capture origin, with its workspace filled in when known. */
+DSN.describeSession = function (info) {
+  if (!info) return null
+  var sessionId = typeof info.sessionId === 'string' && info.sessionId ? info.sessionId : null
+  var place = sessionId ? DSN.workspaceOfSession(sessionId) : null
+  var source = {
+    sessionId: sessionId,
+    sessionTitle: typeof info.sessionTitle === 'string' ? info.sessionTitle : '',
+    workspaceId: info.workspaceId || (place && place.workspaceId) || null,
+    workspaceTitle: info.workspaceTitle || (place && place.workspaceTitle) || '',
+    workspacePath: info.workspacePath || (place && place.workspacePath) || '',
+  }
+  return source.sessionId || source.sessionTitle ? source : null
+}
+
+/** "工作区 · 会话" — whichever halves the capture actually recorded. */
+DSN.sourceName = function (source) {
+  if (!source) return ''
+  var session = source.sessionTitle || ''
+  var workspace = source.workspaceTitle || ''
+  if (workspace && session) return workspace + ' · ' + session
+  return workspace || session
+}
+
+/** Hover text for a source chip: the workspace path wins over its title. */
+DSN.sourceTooltip = function (source) {
+  if (!source) return ''
+  var parts = []
+  if (source.workspacePath) parts.push(source.workspacePath)
+  else if (source.workspaceTitle) parts.push(source.workspaceTitle)
+  if (source.sessionTitle) parts.push(source.sessionTitle)
+  return parts.join(' · ')
+}
+
 /** First non-empty text line, used as a card headline. */
 DSN.headline = function (text, limit) {
   var raw = String(text == null ? '' : text).trim()

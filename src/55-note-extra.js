@@ -627,10 +627,10 @@
           }, h(DSN.Icon, { name: 'close', size: 13 }))),
         h('div', { className: 'dsn-sheet-meta' },
           h('span', { className: 'dsn-comment-age' }, DSN.formatAge(note.updatedAt, t)),
-          note.source && note.source.sessionTitle
-            ? h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+          note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+            ? h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
               h(DSN.Icon, { name: 'note', size: 11 }),
-              h('span', null, t('list.source', { name: note.source.sessionTitle })))
+              h('span', null, t('list.source', { name: DSN.sourceName(note.source) })))
             : null),
         h('div', { className: 'dsn-sheet-body' },
           safe ? h('div', { className: 'dsn-sheet-content' }, h(DSN.Content, { html: safe, kind: note.kind })) : null,
