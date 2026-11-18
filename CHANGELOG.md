@@ -12,8 +12,9 @@
 ### 工程
 
 - 捕获链路统一走一个 `DSN.describeSession()`（会话 + 工作区），聊天划词、浮动按钮、回复栏、图片右键、文件预览等各条写入 `source` 的路径结构保持一致。
+- 工作区解析按 DSH 的真实契约做：`workspaces.list` 的快照里每个工作区带着自己的 `sessionIds`，先在账本里找会话归属；找不到（例如已归档的会话）再用 `sessions.list.byId[id].cwd` 与工作区 `path` 做归一化比对，仍然没有就不写工作区。自动命名的 `default-workspace` 显示为「默认工作区」，而不是目录 slug。
 - 新便签的 `source` 由 `DSN.normalizeSource()` 收敛，工作区字段有长度上限；新增 `store.actions.setNoteSource()` 只合并来源字段、不动时间戳。
-- 测试：jsdom 冒烟 200 项（新增来源组合、悬停提示、旧便签补齐、时间戳不变等 8 项），Host 39 项、同步 18 项、真实 Chrome 39 项 × 亮/暗两套主题全部通过。
+- 测试：jsdom 冒烟 205 项（新增来源组合、悬停提示、旧便签补齐、时间戳不变等 8 项），Host 39 项、同步 18 项、真实 Chrome 39 项 × 亮/暗两套主题全部通过。
 
 ## 1.8.1
 

@@ -65,7 +65,7 @@ On page load the client GETs `/dsh-sticky-board/data` and merges the file with t
 
 ```sh
 node build.mjs          # concatenate src/*.js -> client.js
-node tests/smoke.mjs    # jsdom integration smoke test (200 checks)
+node tests/smoke.mjs    # jsdom integration smoke test (205 checks)
 node tests/host.mjs     # Host half: route, file writes, corruption recovery, directory adoption (39 checks)
 node tests/sync.mjs     # browser <-> file end-to-end sync (18 checks)
 node tests/browser.mjs  # real Chrome end-to-end self-test (39 checks, light and dark)
