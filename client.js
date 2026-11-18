@@ -280,40 +280,75 @@ DSN.formatAge = function (timestamp, t) {
 /**
  * Which workspace a Session belongs to.
  *
- * Two client services carry the data: `sessions.list` maps a Session id to its
- * `workspaceId`, and `workspaces.list` maps that id to a title and a path.
- * Both are optional — a Host that exposes neither (or an older build) simply
- * leaves the source chip showing the Session title on its own.
+ * `workspaces.list` rows own the `sessionIds` accounting for each Workspace
+ * (`workspaceId`, `title`, `path`); `sessions.list.byId[sessionId].cwd` is the
+ * fallback for a Session the accounting does not list (an archived one, for
+ * example). Both services are optional — a Host that exposes neither (or an
+ * older build) leaves the source chip showing the Session title on its own.
  */
 DSN.workspaceOfSession = function (sessionId) {
   if (!sessionId || !DSN.ctx || typeof DSN.ctx.get !== 'function') return null
   try {
-    var sessions = DSN.ctx.get('sessions')
-    var sessionList = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
-      ? sessions.list.getSnapshot()
-      : null
-    var summary = sessionList && sessionList.byId ? sessionList.byId[sessionId] : null
-    var workspaceId = summary && summary.workspaceId ? summary.workspaceId : null
-    if (!workspaceId) return null
     var workspaces = DSN.ctx.get('workspaces')
     var workspaceList = workspaces && workspaces.list && typeof workspaces.list.getSnapshot === 'function'
       ? workspaces.list.getSnapshot()
       : null
     var items = workspaceList && Array.isArray(workspaceList.items) ? workspaceList.items : []
-    for (var i = 0; i < items.length; i += 1) {
-      if (items[i] && items[i].id === workspaceId) {
-        return {
-          workspaceId: workspaceId,
-          workspaceTitle: typeof items[i].title === 'string' ? items[i].title : '',
-          workspacePath: typeof items[i].path === 'string' ? items[i].path : '',
+    var match = null
+    var index = 0
+    for (index = 0; index < items.length && !match; index += 1) {
+      var item = items[index]
+      if (!item) continue
+      var accounted = Array.isArray(item.sessionIds) ? item.sessionIds : []
+      if (accounted.indexOf(sessionId) >= 0) match = item
+    }
+    if (!match && items.length > 0) {
+      var sessions = DSN.ctx.get('sessions')
+      var sessionList = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+        ? sessions.list.getSnapshot()
+        : null
+      var summary = sessionList && sessionList.byId ? sessionList.byId[sessionId] : null
+      var cwd = summary && typeof summary.cwd === 'string' ? DSN.normalizePath(summary.cwd) : ''
+      if (cwd) {
+        for (index = 0; index < items.length && !match; index += 1) {
+          if (items[index] && DSN.normalizePath(items[index].path) === cwd) match = items[index]
         }
       }
     }
-    return { workspaceId: workspaceId, workspaceTitle: '', workspacePath: '' }
+    if (!match) return null
+    return {
+      workspaceId: typeof match.workspaceId === 'string' ? match.workspaceId : null,
+      workspaceTitle: DSN.workspaceLabel(match),
+      workspacePath: typeof match.path === 'string' ? match.path : '',
+    }
   } catch (error) {
     DSN.log('workspace lookup failed', error)
     return null
   }
+}
+
+/** Comparable form of a Windows or POSIX path. */
+DSN.normalizePath = function (value) {
+  return String(value == null ? '' : value)
+    .replace(/[\\/]+/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase()
+}
+
+/**
+ * The label a Workspace row is shown with. The Host names a fresh Workspace
+ * `default-workspace` (its "automatic" title), which reads as the localized
+ * default name rather than as a directory slug.
+ */
+DSN.workspaceLabel = function (item) {
+  var title = item && typeof item.title === 'string' ? item.title.trim() : ''
+  if (title && title !== 'default-workspace') return title
+  if (title === 'default-workspace') {
+    return typeof DSN.fallbackT === 'function' ? DSN.fallbackT('source.defaultWorkspace') : '工作区'
+  }
+  var value = item && typeof item.path === 'string' ? item.path : ''
+  var parts = value.split(/[\\/]+/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : ''
 }
 
 /** A Session's capture origin, with its workspace filled in when known. */
@@ -422,6 +457,7 @@ DSN.zh = {
   'list.count': '{n} 条便签',
   'list.pinned': '置顶',
   'list.source': '来自 {name}',
+  'source.defaultWorkspace': '默认工作区',
 
   'trash.dropHint': '拖到这里删除',
   'trash.emptyAll': '清空回收站',
@@ -530,6 +566,7 @@ DSN.en = {
   'list.count': '{n} notes',
   'list.pinned': 'Pinned',
   'list.source': 'from {name}',
+  'source.defaultWorkspace': 'Default workspace',
 
   'trash.dropHint': 'Drop here to delete',
   'trash.emptyAll': 'Empty trash',

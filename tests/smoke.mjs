@@ -249,6 +249,33 @@ check('a source keeps its workspace fields',
   JSON.stringify(wsSource))
 check('a source without a session is dropped', DSN.normalizeSource({ workspaceTitle: '工作区 B' }) === null)
 
+const realCtx = DSN.ctx
+const workspaceItems = [
+  { workspaceId: 'ws-1', title: '工作区一', path: 'D:/proj/one', sessionIds: ['s-listed'] },
+  { workspaceId: 'ws-2', title: 'default-workspace', path: 'D:/proj/two', sessionIds: [] },
+]
+const fakeSessions = { byId: { 's-archived': { id: 's-archived', cwd: 'D:\\proj\\two\\' } } }
+DSN.ctx = {
+  get: (name) => name === 'workspaces'
+    ? { list: { getSnapshot: () => ({ items: workspaceItems }) } }
+    : (name === 'sessions' ? { list: { getSnapshot: () => ({ byId: fakeSessions.byId }) } } : null),
+}
+const listedPlace = DSN.workspaceOfSession('s-listed')
+check('the workspace accounting resolves a session',
+  !!listedPlace && listedPlace.workspaceTitle === '工作区一' && listedPlace.workspacePath === 'D:/proj/one',
+  JSON.stringify(listedPlace))
+const archivedPlace = DSN.workspaceOfSession('s-archived')
+check('an unlisted session falls back to its cwd',
+  !!archivedPlace && archivedPlace.workspaceId === 'ws-2', JSON.stringify(archivedPlace))
+check('the automatic workspace title reads as a name, not a slug',
+  DSN.workspaceLabel(workspaceItems[1]) === '默认工作区', DSN.workspaceLabel(workspaceItems[1]))
+const described = DSN.describeSession({ sessionId: 's-listed', sessionTitle: '会话 A' })
+check('describeSession fills the workspace in',
+  !!described && described.workspaceTitle === '工作区一' && DSN.sourceName(described) === '工作区一 · 会话 A',
+  JSON.stringify(described))
+check('an unknown session has no workspace', DSN.workspaceOfSession('s-unknown') === null)
+DSN.ctx = realCtx
+
 let chipNoteId = null
 flushSync(() => {
   chipNoteId = store.actions.addNote({
@@ -1061,7 +1088,7 @@ check('only notes with a position are jumpable',
   jumpFlags[0] === false && jumpFlags[1] === false && jumpFlags[2] === true && jumpFlags[3] === true,
   JSON.stringify(jumpFlags) + ' typeof=' + typeof DSN.jumpable)
 
-const realCtx = DSN.ctx
+const chipRealCtx = DSN.ctx
 const realJumpBridgeGet = DSN.bridge.get
 let openedSession = ''
 DSN.ctx = { get: (name) => (name === 'uiWorkspace' ? { openSession: (id) => { openedSession = id } } : null) }
@@ -1081,7 +1108,7 @@ check('jumping scrolls the origin node into view and flashes it',
   jumpScrolls === 1 && jumpedNode.classList.contains('dsn-jump-hit'),
   'scrolls=' + jumpScrolls + ' class=' + jumpedNode.className)
 window.document.body.removeChild(jumpedNode)
-DSN.ctx = realCtx
+DSN.ctx = chipRealCtx
 DSN.bridge.get = realJumpBridgeGet
 store.actions.purgeNote(jumpNoteId)
 store.actions.purgeNote(stillNoteId)

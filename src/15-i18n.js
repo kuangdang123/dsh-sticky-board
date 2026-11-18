@@ -59,6 +59,7 @@ DSN.zh = {
   'list.count': '{n} 条便签',
   'list.pinned': '置顶',
   'list.source': '来自 {name}',
+  'source.defaultWorkspace': '默认工作区',
 
   'trash.dropHint': '拖到这里删除',
   'trash.emptyAll': '清空回收站',
@@ -167,6 +168,7 @@ DSN.en = {
   'list.count': '{n} notes',
   'list.pinned': 'Pinned',
   'list.source': 'from {name}',
+  'source.defaultWorkspace': 'Default workspace',
 
   'trash.dropHint': 'Drop here to delete',
   'trash.emptyAll': 'Empty trash',
