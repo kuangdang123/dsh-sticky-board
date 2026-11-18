@@ -14,6 +14,7 @@ A sticky-note board for the DeepSeek Harness Web GUI: capture something from a c
 - **The board itself.** The notes icon at the top-right of the session header (leftmost in that row) opens a floating panel you can type into directly; `Alt+Shift+N` toggles it.
 - **Edits save themselves.** Clicking edit on a card no longer asks for a save step: the text is stored as you type (about 0.65 s after you stop), the editor footer reports "Saving… / Saved automatically", and the only button left is **Done** to close the editor (`Ctrl+Enter` does the same). Closing the panel, switching sections or dragging the note away flushes the last keystrokes first.
 - **Version history.** Nothing you change on a note is lost. The first edit opens a ten-minute window; every change inside it (body, priority, checklists) is folded into **one** version, and an untouched window is archived when its ten minutes are up. The **History** section at the bottom of the note sheet lists each version with its time and excerpt, and lets you **restore** it (the content being replaced is archived first, so a rollback is itself undoable), **copy** it, or **delete** it — with a "archived in N min" hint while a window is open. Versions are stored per note and unioned across devices on sync.
+- **Sources carry the workspace.** The source chip at the foot of a card (the detail sheet and floating windows show it too) now reads "workspace · session", and its tooltip gives the workspace path; notes saved before this change pick the workspace up automatically a moment after the panel opens.
 - **Sections.** An inbox plus custom sections; drag notes between sections, drag to reorder, drag to the trash zone.
 - **Trash.** Deleting is soft: restore, delete permanently, or empty the trash.
 - **Priorities.** Every card carries a priority pill (urgent / high / normal / low, normal by default); clicking it opens a themed menu. Cards are colour-coded, the toolbar can filter by priority, and sorting can switch from time to priority while time stays the default.
@@ -64,7 +65,7 @@ On page load the client GETs `/dsh-sticky-board/data` and merges the file with t
 
 ```sh
 node build.mjs          # concatenate src/*.js -> client.js
-node tests/smoke.mjs    # jsdom integration smoke test (191 checks)
+node tests/smoke.mjs    # jsdom integration smoke test (200 checks)
 node tests/host.mjs     # Host half: route, file writes, corruption recovery, directory adoption (39 checks)
 node tests/sync.mjs     # browser <-> file end-to-end sync (18 checks)
 node tests/browser.mjs  # real Chrome end-to-end self-test (39 checks, light and dark)
