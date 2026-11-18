@@ -180,7 +180,9 @@
       html: html,
       text: text,
       kind: DSN.detectKind(html, text),
-      source: session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null,
+      source: typeof DSN.describeSession === 'function'
+        ? DSN.describeSession(session)
+        : (session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null),
     })
     return Boolean(noteId)
   }
@@ -304,7 +306,9 @@
         html: html,
         text: alt,
         kind: 'image',
-        source: session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null,
+        source: typeof DSN.describeSession === 'function'
+        ? DSN.describeSession(session)
+        : (session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null),
       })
       if (!noteId) throw new Error('note not saved')
       DSN.toast(t('menu.savedImage'), 'info')

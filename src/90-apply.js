@@ -25,6 +25,22 @@ DSN.apply = function (ctx) {
   // Debug handle: inspect or drive the notes store from the browser devtools.
   try { window.__DSH_STICKY_BOARD__ = DSN } catch (error) { /* ignore */ }
 
+  /* ------------------------- capture provenance ---------------------- */
+  /**
+   * Who/where a capture comes from.
+   *
+   * The composer bridge knows the Session; `DSN.describeSession` adds the
+   * workspace title/path the board shows in front of the Session name. Every
+   * capture surface (selection, chip, Alt+Shift+S, reply row, image menu) goes
+   * through this one resolver, so the source chip reads the same everywhere.
+   */
+  function sessionInfo() {
+    var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
+    if (!info) return null
+    if (typeof DSN.describeSession === 'function') return DSN.describeSession(info)
+    return { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' }
+  }
+
   /* --------------------------- dictionaries -------------------------- */
   track(ctx.effect(function () {
     var offZh = null
@@ -47,6 +63,27 @@ DSN.apply = function (ctx) {
   track(ctx.effect(function () {
     return DSN.injectStyle(document, DSN.cssText())
   }, 'dsh-sticky-board: styles'))
+
+  /* Notes saved before the workspace was recorded get it filled in once the
+   * client's session/workspace lists are readable. The lookup never touches
+   * `updatedAt`, so no card jumps in the time-ordered board. */
+  function backfillSources() {
+    if (!store || typeof store.actions.setNoteSource !== 'function' || typeof DSN.describeSession !== 'function') return 0
+    var snapshot = store.getSnapshot()
+    var filled = 0
+    for (var i = 0; i < snapshot.notes.length; i += 1) {
+      var note = snapshot.notes[i]
+      if (!note.source || !note.source.sessionId || note.source.workspaceTitle) continue
+      var place = DSN.describeSession({ sessionId: note.source.sessionId, sessionTitle: note.source.sessionTitle })
+      if (!place || !place.workspaceTitle) continue
+      if (store.actions.setNoteSource(note.id, place)) filled += 1
+    }
+    return filled
+  }
+  track(ctx.effect(function () {
+    var timer = setTimeout(backfillSources, 1500)
+    return function () { clearTimeout(timer) }
+  }, 'dsh-sticky-board: source workspace backfill'))
 
   /* --------------------------- floating panel ------------------------ */
   // First run: surface the panel once so the feature is discoverable, then let
@@ -129,11 +166,7 @@ DSN.apply = function (ctx) {
       ctx: ctx,
       store: store,
       t: dsnTranslate,
-      getSession: function () {
-        var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-        if (!info) return null
-        return { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' }
-      },
+      getSession: sessionInfo,
     }))
   }
 
@@ -143,12 +176,8 @@ DSN.apply = function (ctx) {
   }
 
   /* --------------- reply row + image context menu -------------------- */
-  // Both read the rendered transcript, so they share one resolver for the
-  // Session that the composer bridge currently addresses.
-  function sessionInfo() {
-    var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-    return info ? { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' } : null
-  }
+  // Both read the rendered transcript, so they reuse the resolver above
+  // (`sessionInfo`), which also carries the workspace the chip shows.
   if (typeof DSN.registerReplyAction === 'function') {
     track(DSN.registerReplyAction({ ctx: ctx, store: store, t: dsnTranslate, getSession: sessionInfo }))
   }
@@ -169,10 +198,7 @@ DSN.apply = function (ctx) {
         useSession: props.useSession,
         store: store,
         t: props.t || DSN.t,
-        getSession: function () {
-          var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-          return info ? { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' } : null
-        },
+        getSession: sessionInfo,
       })
     }
     track(ctx.slots.inject('conversation.chat.text-interaction', function () {

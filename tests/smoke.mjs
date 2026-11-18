@@ -232,6 +232,61 @@ check('table cell survives sanitizing + rendering', text().indexOf('cell') >= 0,
 check('panel has a search input', !!window.document.querySelector('input'))
 check('panel has a contenteditable composer', !!window.document.querySelector('[contenteditable="true"]'))
 
+// ------------------------------------------- workspace on the source chip ---
+check('the chip label puts the workspace first',
+  DSN.sourceName({ workspaceTitle: '工作区 B', sessionTitle: '会话 A' }) === '工作区 B · 会话 A',
+  DSN.sourceName({ workspaceTitle: '工作区 B', sessionTitle: '会话 A' }))
+check('the chip label falls back to whichever half exists',
+  DSN.sourceName({ sessionTitle: '只有会话' }) === '只有会话' &&
+  DSN.sourceName({ workspaceTitle: '只有工作区' }) === '只有工作区' &&
+  DSN.sourceName(null) === '')
+check('the chip tooltip prefers the workspace path',
+  DSN.sourceTooltip({ workspaceTitle: '工作区 B', workspacePath: 'D:/proj/b', sessionTitle: '会话 A' }) === 'D:/proj/b · 会话 A',
+  DSN.sourceTooltip({ workspaceTitle: '工作区 B', workspacePath: 'D:/proj/b', sessionTitle: '会话 A' }))
+const wsSource = DSN.normalizeSource({ sessionId: 's-ws', sessionTitle: '会话 A', workspaceTitle: '工作区 B', workspacePath: 'D:/proj/b' })
+check('a source keeps its workspace fields',
+  !!wsSource && wsSource.workspaceTitle === '工作区 B' && wsSource.workspacePath === 'D:/proj/b',
+  JSON.stringify(wsSource))
+check('a source without a session is dropped', DSN.normalizeSource({ workspaceTitle: '工作区 B' }) === null)
+
+let chipNoteId = null
+flushSync(() => {
+  chipNoteId = store.actions.addNote({
+    html: '<p>带工作区的便签</p>',
+    text: '带工作区的便签',
+    source: { sessionId: 's-ws', sessionTitle: '会话 A', workspaceTitle: '工作区 B', workspacePath: 'D:/proj/b' },
+  })
+})
+const chipCard = chipNoteId ? window.document.querySelector('[data-note-id="' + chipNoteId + '"]') : null
+const chipNode = chipCard ? chipCard.querySelector('.dsn-note-source') : null
+check('the card chip renders workspace and session',
+  !!chipNode && chipNode.textContent.indexOf('工作区 B · 会话 A') >= 0,
+  chipNode ? chipNode.textContent : 'no chip')
+check('the card chip tooltip carries the workspace path',
+  !!chipNode && chipNode.getAttribute('title') === 'D:/proj/b · 会话 A',
+  chipNode ? chipNode.getAttribute('title') : 'no chip')
+
+let legacyNoteId = null
+flushSync(() => {
+  legacyNoteId = store.actions.addNote({
+    html: '<p>旧便签</p>',
+    text: '旧便签',
+    source: { sessionId: 's-ws', sessionTitle: '会话 A' },
+  })
+})
+const legacyBefore = store.getSnapshot().notes.filter((note) => note.id === legacyNoteId)[0]
+const filledWorkspace = store.actions.setNoteSource(legacyNoteId, { workspaceTitle: '工作区 B', workspacePath: 'D:/proj/b' })
+const legacyAfter = store.getSnapshot().notes.filter((note) => note.id === legacyNoteId)[0]
+check('filling in a missing workspace keeps updatedAt intact',
+  filledWorkspace === true && legacyAfter.source.workspaceTitle === '工作区 B' &&
+  legacyAfter.updatedAt === legacyBefore.updatedAt,
+  JSON.stringify({ filled: filledWorkspace, workspace: legacyAfter.source.workspaceTitle }))
+check('a second fill-in is a no-op', store.actions.setNoteSource(legacyNoteId, { workspaceTitle: '工作区 B' }) === false)
+flushSync(() => {
+  store.actions.purgeNote(chipNoteId)
+  store.actions.purgeNote(legacyNoteId)
+})
+
 // ----------------------------------------------------------- persistence ---
 check('durable storage layer is installed', typeof DSN.installSync === 'function' && !!DSN.syncStatus)
 check('jsdom falls back to browser-local storage', DSN.syncStatus.getSnapshot().state === 'local',

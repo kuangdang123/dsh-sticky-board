@@ -277,6 +277,79 @@ DSN.formatAge = function (timestamp, t) {
     : date.getFullYear() + '/' + month + '/' + dayOfMonth
 }
 
+/**
+ * Which workspace a Session belongs to.
+ *
+ * Two client services carry the data: `sessions.list` maps a Session id to its
+ * `workspaceId`, and `workspaces.list` maps that id to a title and a path.
+ * Both are optional — a Host that exposes neither (or an older build) simply
+ * leaves the source chip showing the Session title on its own.
+ */
+DSN.workspaceOfSession = function (sessionId) {
+  if (!sessionId || !DSN.ctx || typeof DSN.ctx.get !== 'function') return null
+  try {
+    var sessions = DSN.ctx.get('sessions')
+    var sessionList = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+      ? sessions.list.getSnapshot()
+      : null
+    var summary = sessionList && sessionList.byId ? sessionList.byId[sessionId] : null
+    var workspaceId = summary && summary.workspaceId ? summary.workspaceId : null
+    if (!workspaceId) return null
+    var workspaces = DSN.ctx.get('workspaces')
+    var workspaceList = workspaces && workspaces.list && typeof workspaces.list.getSnapshot === 'function'
+      ? workspaces.list.getSnapshot()
+      : null
+    var items = workspaceList && Array.isArray(workspaceList.items) ? workspaceList.items : []
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i] && items[i].id === workspaceId) {
+        return {
+          workspaceId: workspaceId,
+          workspaceTitle: typeof items[i].title === 'string' ? items[i].title : '',
+          workspacePath: typeof items[i].path === 'string' ? items[i].path : '',
+        }
+      }
+    }
+    return { workspaceId: workspaceId, workspaceTitle: '', workspacePath: '' }
+  } catch (error) {
+    DSN.log('workspace lookup failed', error)
+    return null
+  }
+}
+
+/** A Session's capture origin, with its workspace filled in when known. */
+DSN.describeSession = function (info) {
+  if (!info) return null
+  var sessionId = typeof info.sessionId === 'string' && info.sessionId ? info.sessionId : null
+  var place = sessionId ? DSN.workspaceOfSession(sessionId) : null
+  var source = {
+    sessionId: sessionId,
+    sessionTitle: typeof info.sessionTitle === 'string' ? info.sessionTitle : '',
+    workspaceId: info.workspaceId || (place && place.workspaceId) || null,
+    workspaceTitle: info.workspaceTitle || (place && place.workspaceTitle) || '',
+    workspacePath: info.workspacePath || (place && place.workspacePath) || '',
+  }
+  return source.sessionId || source.sessionTitle ? source : null
+}
+
+/** "工作区 · 会话" — whichever halves the capture actually recorded. */
+DSN.sourceName = function (source) {
+  if (!source) return ''
+  var session = source.sessionTitle || ''
+  var workspace = source.workspaceTitle || ''
+  if (workspace && session) return workspace + ' · ' + session
+  return workspace || session
+}
+
+/** Hover text for a source chip: the workspace path wins over its title. */
+DSN.sourceTooltip = function (source) {
+  if (!source) return ''
+  var parts = []
+  if (source.workspacePath) parts.push(source.workspacePath)
+  else if (source.workspaceTitle) parts.push(source.workspaceTitle)
+  if (source.sessionTitle) parts.push(source.sessionTitle)
+  return parts.join(' · ')
+}
+
 /** First non-empty text line, used as a card headline. */
 DSN.headline = function (text, limit) {
   var raw = String(text == null ? '' : text).trim()
@@ -663,6 +736,19 @@ function normalizeOriginFile(item) {
   return { path: path, line: line, endLine: line === null ? null : endLine === null ? line : endLine }
 }
 
+function normalizeSource(item) {
+  if (!item || typeof item !== 'object') return null
+  var source = {
+    sessionId: typeof item.sessionId === 'string' && item.sessionId ? item.sessionId : null,
+    sessionTitle: typeof item.sessionTitle === 'string' ? item.sessionTitle.slice(0, 120) : '',
+    workspaceId: typeof item.workspaceId === 'string' && item.workspaceId ? item.workspaceId : null,
+    workspaceTitle: typeof item.workspaceTitle === 'string' ? item.workspaceTitle.slice(0, 120) : '',
+    workspacePath: typeof item.workspacePath === 'string' ? item.workspacePath.slice(0, 400) : '',
+  }
+  if (!source.sessionId && !source.sessionTitle) return null
+  return source
+}
+
 function normalizeOrigin(item) {
   if (!item || typeof item !== 'object') return null
   var sessionId = typeof item.sessionId === 'string' && item.sessionId ? item.sessionId : null
@@ -732,6 +818,7 @@ DSN.normalizeHistory = normalizeHistory
 DSN.normalizeTaskList = normalizeTaskList
 DSN.normalizeCommentList = normalizeCommentList
 DSN.normalizeOrigin = normalizeOrigin
+DSN.normalizeSource = normalizeSource
 
 DSN.normalizeState = function (raw, t) {
   var base = DSN.emptyState(t)
@@ -759,9 +846,7 @@ DSN.normalizeState = function (raw, t) {
       text: typeof item.text === 'string' ? item.text : '',
       title: typeof item.title === 'string' ? item.title : '',
       kind: typeof item.kind === 'string' ? item.kind : 'text',
-      source: item.source && typeof item.source === 'object'
-        ? { sessionId: item.source.sessionId || null, sessionTitle: item.source.sessionTitle || '' }
-        : null,
+      source: normalizeSource(item.source),
       origin: normalizeOrigin(item.origin),
       createdAt: Number(item.createdAt) || Date.now(),
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
@@ -1182,7 +1267,7 @@ DSN.createStore = function (options) {
         text: text || DSN.htmlToText(html),
         title: String(input.title || ''),
         kind: input.kind || DSN.detectKind(html, text),
-        source: input.source || null,
+        source: normalizeSource(input.source),
         origin: normalizeOrigin(input.origin),
         createdAt: now,
         updatedAt: now,
@@ -1435,6 +1520,35 @@ DSN.createStore = function (options) {
         return Object.assign({}, note, { history: { startedAt: history.startedAt, versions: versions } })
       })
       return removed
+    },
+    /**
+     * Fill in the workspace half of a note's source after the fact.
+     *
+     * Notes captured before workspaces were recorded only carry a Session, and
+     * the board fills the rest in once the client's session/workspace lists are
+     * readable. `updatedAt` is deliberately untouched so the card keeps its
+     * place in the time-sorted board.
+     */
+    setNoteSource: function (noteId, patch) {
+      var extra = patch && typeof patch === 'object' ? patch : null
+      if (!extra) return false
+      var applied = false
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var current = normalizeSource(note.source)
+        if (!current) return note
+        var merged = normalizeSource(Object.assign({}, current, {
+          sessionId: extra.sessionId || current.sessionId,
+          sessionTitle: extra.sessionTitle || current.sessionTitle,
+          workspaceId: extra.workspaceId || current.workspaceId,
+          workspaceTitle: extra.workspaceTitle || current.workspaceTitle,
+          workspacePath: extra.workspacePath || current.workspacePath,
+        }))
+        if (!merged || merged.workspaceTitle === current.workspaceTitle) return note
+        applied = true
+        return Object.assign({}, note, { source: merged })
+      })
+      return applied
     },
     /** Move a note into `sectionId`, placing it before `beforeId` when given. */
     moveNote: function (noteId, sectionId, beforeId) {
@@ -6242,11 +6356,11 @@ function BoardTrashItem(props) {
     h('div', { className: 'dsn-note-body' },
       h('div', { className: 'dsn-note-clamp' },
         h(DSN.Content, { html: safeHtml, kind: note.kind }))),
-    note.source && note.source.sessionTitle
+    note.source && (note.source.sessionTitle || note.source.workspaceTitle)
       ? h('div', { className: 'dsn-note-foot' },
-          h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+          h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
             h(DSN.Icon, { name: 'note', size: 11 }),
-            h('span', null, t('list.source', { name: note.source.sessionTitle }))))
+            h('span', null, t('list.source', { name: DSN.sourceName(note.source) }))))
       : null)
 }
 
@@ -6935,10 +7049,10 @@ function NoteCardInner(props) {
         },
           h(DSN.Icon, { name: 'quote', size: 11 }),
           h('span', null, commentCount ? t('comment.title') + ' ' + commentCount : t('comment.title'))),
-        note.source && note.source.sessionTitle
-          ? h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+        note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+          ? h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
               h(DSN.Icon, { name: 'note', size: 11 }),
-              h('span', null, t('list.source', { name: note.source.sessionTitle })))
+              h('span', null, t('list.source', { name: DSN.sourceName(note.source) })))
           : null)))
 }
 
@@ -8084,10 +8198,10 @@ if (typeof DSN.addCss === 'function') DSN.addCss('board', BOARD_CSS)
           }, h(DSN.Icon, { name: 'close', size: 13 }))),
         h('div', { className: 'dsn-sheet-meta' },
           h('span', { className: 'dsn-comment-age' }, DSN.formatAge(note.updatedAt, t)),
-          note.source && note.source.sessionTitle
-            ? h('span', { className: 'dsn-chip dsn-note-source', title: note.source.sessionTitle },
+          note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+            ? h('span', { className: 'dsn-chip dsn-note-source', title: DSN.sourceTooltip(note.source) },
               h(DSN.Icon, { name: 'note', size: 11 }),
-              h('span', null, t('list.source', { name: note.source.sessionTitle })))
+              h('span', null, t('list.source', { name: DSN.sourceName(note.source) })))
             : null),
         h('div', { className: 'dsn-sheet-body' },
           safe ? h('div', { className: 'dsn-sheet-content' }, h(DSN.Content, { html: safe, kind: note.kind })) : null,
@@ -10723,9 +10837,9 @@ if (typeof DSN.addCss === 'function') DSN.addCss('board', BOARD_CSS)
         : null)
 
     var foot = h('div', { className: 'dsn-float-foot' },
-      h('span', { className: 'dsn-float-source' },
-        note.source && note.source.sessionTitle
-          ? t('list.source', { name: note.source.sessionTitle })
+      h('span', { className: 'dsn-float-source', title: DSN.sourceTooltip(note.source) },
+        note.source && (note.source.sessionTitle || note.source.workspaceTitle)
+          ? t('list.source', { name: DSN.sourceName(note.source) })
           : DSN.formatAge(note.updatedAt, t)),
     )
 
@@ -11543,7 +11657,9 @@ DSN.pipHandle = null
       html: html,
       text: text,
       kind: DSN.detectKind(html, text),
-      source: session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null,
+      source: typeof DSN.describeSession === 'function'
+        ? DSN.describeSession(session)
+        : (session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null),
     })
     return Boolean(noteId)
   }
@@ -11667,7 +11783,9 @@ DSN.pipHandle = null
         html: html,
         text: alt,
         kind: 'image',
-        source: session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null,
+        source: typeof DSN.describeSession === 'function'
+        ? DSN.describeSession(session)
+        : (session && session.sessionId ? { sessionId: session.sessionId, sessionTitle: session.sessionTitle || '' } : null),
       })
       if (!noteId) throw new Error('note not saved')
       DSN.toast(t('menu.savedImage'), 'info')
@@ -11833,6 +11951,22 @@ DSN.apply = function (ctx) {
   // Debug handle: inspect or drive the notes store from the browser devtools.
   try { window.__DSH_STICKY_BOARD__ = DSN } catch (error) { /* ignore */ }
 
+  /* ------------------------- capture provenance ---------------------- */
+  /**
+   * Who/where a capture comes from.
+   *
+   * The composer bridge knows the Session; `DSN.describeSession` adds the
+   * workspace title/path the board shows in front of the Session name. Every
+   * capture surface (selection, chip, Alt+Shift+S, reply row, image menu) goes
+   * through this one resolver, so the source chip reads the same everywhere.
+   */
+  function sessionInfo() {
+    var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
+    if (!info) return null
+    if (typeof DSN.describeSession === 'function') return DSN.describeSession(info)
+    return { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' }
+  }
+
   /* --------------------------- dictionaries -------------------------- */
   track(ctx.effect(function () {
     var offZh = null
@@ -11855,6 +11989,27 @@ DSN.apply = function (ctx) {
   track(ctx.effect(function () {
     return DSN.injectStyle(document, DSN.cssText())
   }, 'dsh-sticky-board: styles'))
+
+  /* Notes saved before the workspace was recorded get it filled in once the
+   * client's session/workspace lists are readable. The lookup never touches
+   * `updatedAt`, so no card jumps in the time-ordered board. */
+  function backfillSources() {
+    if (!store || typeof store.actions.setNoteSource !== 'function' || typeof DSN.describeSession !== 'function') return 0
+    var snapshot = store.getSnapshot()
+    var filled = 0
+    for (var i = 0; i < snapshot.notes.length; i += 1) {
+      var note = snapshot.notes[i]
+      if (!note.source || !note.source.sessionId || note.source.workspaceTitle) continue
+      var place = DSN.describeSession({ sessionId: note.source.sessionId, sessionTitle: note.source.sessionTitle })
+      if (!place || !place.workspaceTitle) continue
+      if (store.actions.setNoteSource(note.id, place)) filled += 1
+    }
+    return filled
+  }
+  track(ctx.effect(function () {
+    var timer = setTimeout(backfillSources, 1500)
+    return function () { clearTimeout(timer) }
+  }, 'dsh-sticky-board: source workspace backfill'))
 
   /* --------------------------- floating panel ------------------------ */
   // First run: surface the panel once so the feature is discoverable, then let
@@ -11937,11 +12092,7 @@ DSN.apply = function (ctx) {
       ctx: ctx,
       store: store,
       t: dsnTranslate,
-      getSession: function () {
-        var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-        if (!info) return null
-        return { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' }
-      },
+      getSession: sessionInfo,
     }))
   }
 
@@ -11951,12 +12102,8 @@ DSN.apply = function (ctx) {
   }
 
   /* --------------- reply row + image context menu -------------------- */
-  // Both read the rendered transcript, so they share one resolver for the
-  // Session that the composer bridge currently addresses.
-  function sessionInfo() {
-    var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-    return info ? { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' } : null
-  }
+  // Both read the rendered transcript, so they reuse the resolver above
+  // (`sessionInfo`), which also carries the workspace the chip shows.
   if (typeof DSN.registerReplyAction === 'function') {
     track(DSN.registerReplyAction({ ctx: ctx, store: store, t: dsnTranslate, getSession: sessionInfo }))
   }
@@ -11977,10 +12124,7 @@ DSN.apply = function (ctx) {
         useSession: props.useSession,
         store: store,
         t: props.t || DSN.t,
-        getSession: function () {
-          var info = DSN.bridge && typeof DSN.bridge.get === 'function' ? DSN.bridge.get() : null
-          return info ? { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' } : null
-        },
+        getSession: sessionInfo,
       })
     }
     track(ctx.slots.inject('conversation.chat.text-interaction', function () {

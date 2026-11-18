@@ -129,6 +129,19 @@ function normalizeOriginFile(item) {
   return { path: path, line: line, endLine: line === null ? null : endLine === null ? line : endLine }
 }
 
+function normalizeSource(item) {
+  if (!item || typeof item !== 'object') return null
+  var source = {
+    sessionId: typeof item.sessionId === 'string' && item.sessionId ? item.sessionId : null,
+    sessionTitle: typeof item.sessionTitle === 'string' ? item.sessionTitle.slice(0, 120) : '',
+    workspaceId: typeof item.workspaceId === 'string' && item.workspaceId ? item.workspaceId : null,
+    workspaceTitle: typeof item.workspaceTitle === 'string' ? item.workspaceTitle.slice(0, 120) : '',
+    workspacePath: typeof item.workspacePath === 'string' ? item.workspacePath.slice(0, 400) : '',
+  }
+  if (!source.sessionId && !source.sessionTitle) return null
+  return source
+}
+
 function normalizeOrigin(item) {
   if (!item || typeof item !== 'object') return null
   var sessionId = typeof item.sessionId === 'string' && item.sessionId ? item.sessionId : null
@@ -198,6 +211,7 @@ DSN.normalizeHistory = normalizeHistory
 DSN.normalizeTaskList = normalizeTaskList
 DSN.normalizeCommentList = normalizeCommentList
 DSN.normalizeOrigin = normalizeOrigin
+DSN.normalizeSource = normalizeSource
 
 DSN.normalizeState = function (raw, t) {
   var base = DSN.emptyState(t)
@@ -225,9 +239,7 @@ DSN.normalizeState = function (raw, t) {
       text: typeof item.text === 'string' ? item.text : '',
       title: typeof item.title === 'string' ? item.title : '',
       kind: typeof item.kind === 'string' ? item.kind : 'text',
-      source: item.source && typeof item.source === 'object'
-        ? { sessionId: item.source.sessionId || null, sessionTitle: item.source.sessionTitle || '' }
-        : null,
+      source: normalizeSource(item.source),
       origin: normalizeOrigin(item.origin),
       createdAt: Number(item.createdAt) || Date.now(),
       updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
@@ -648,7 +660,7 @@ DSN.createStore = function (options) {
         text: text || DSN.htmlToText(html),
         title: String(input.title || ''),
         kind: input.kind || DSN.detectKind(html, text),
-        source: input.source || null,
+        source: normalizeSource(input.source),
         origin: normalizeOrigin(input.origin),
         createdAt: now,
         updatedAt: now,
@@ -901,6 +913,35 @@ DSN.createStore = function (options) {
         return Object.assign({}, note, { history: { startedAt: history.startedAt, versions: versions } })
       })
       return removed
+    },
+    /**
+     * Fill in the workspace half of a note's source after the fact.
+     *
+     * Notes captured before workspaces were recorded only carry a Session, and
+     * the board fills the rest in once the client's session/workspace lists are
+     * readable. `updatedAt` is deliberately untouched so the card keeps its
+     * place in the time-sorted board.
+     */
+    setNoteSource: function (noteId, patch) {
+      var extra = patch && typeof patch === 'object' ? patch : null
+      if (!extra) return false
+      var applied = false
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var current = normalizeSource(note.source)
+        if (!current) return note
+        var merged = normalizeSource(Object.assign({}, current, {
+          sessionId: extra.sessionId || current.sessionId,
+          sessionTitle: extra.sessionTitle || current.sessionTitle,
+          workspaceId: extra.workspaceId || current.workspaceId,
+          workspaceTitle: extra.workspaceTitle || current.workspaceTitle,
+          workspacePath: extra.workspacePath || current.workspacePath,
+        }))
+        if (!merged || merged.workspaceTitle === current.workspaceTitle) return note
+        applied = true
+        return Object.assign({}, note, { source: merged })
+      })
+      return applied
     },
     /** Move a note into `sectionId`, placing it before `beforeId` when given. */
     moveNote: function (noteId, sectionId, beforeId) {
