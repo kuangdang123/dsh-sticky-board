@@ -103,6 +103,11 @@
     var older = newer === candidate ? current : candidate
     var merged = Object.assign({}, newer)
     merged.tasks = unionById(newer.tasks, older.tasks)
+    /* Named checklists are metadata: a list added on one machine must survive the
+     * other side's copy, and a rename from the newer document wins. */
+    var lists = unionById(newer.lists, older.lists)
+    if (lists.length > DSN.MAX_LISTS) lists = lists.slice(0, DSN.MAX_LISTS)
+    merged.lists = lists
     var comments = unionById(newer.comments, older.comments)
     comments.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0) })
     merged.comments = comments

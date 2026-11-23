@@ -42,6 +42,13 @@
     'task.empty': '这条便签还没有待办',
     'task.note': '所属便签',
     'task.chip': '待办',
+    'task.timeAdded': '添加于 {when}',
+    'task.timeDone': '完成于 {when}',
+    'task.timeEdited': '修改于 {when}',
+    'task.dragHint': '拖动可以调整顺序',
+    'list.new': '新建清单',
+    'list.placeholder': '清单名称',
+    'list.remove': '删除清单',
     'comment.title': '评论',
     'comment.placeholder': '写下评论，Enter 发送，Shift+Enter 换行',
     'comment.send': '发送',
@@ -85,6 +92,13 @@
     'task.empty': 'This note has no to-dos yet',
     'task.note': 'Note',
     'task.chip': 'To-do',
+    'task.timeAdded': 'Added {when}',
+    'task.timeDone': 'Done {when}',
+    'task.timeEdited': 'Edited {when}',
+    'task.dragHint': 'Drag to reorder',
+    'list.new': 'New list',
+    'list.placeholder': 'List name',
+    'list.remove': 'Delete list',
     'comment.title': 'Comments',
     'comment.placeholder': 'Write a comment — Enter sends, Shift+Enter breaks the line',
     'comment.send': 'Send',
@@ -362,71 +376,272 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * checklist
+   * checklists
    * ------------------------------------------------------------------ */
 
+  /**
+   * Which item is being dragged, and out of which note. `dragover` cannot read
+   * the payload, so the row keeps the id in plain module state instead.
+   */
+  var taskDrag = { noteId: '', taskId: '' }
+
+  /**
+   * The single timestamp a row shows: when it was ticked off, or when it last
+   * changed, or when it was added — in that order of preference.
+   */
+  function taskTimeLabel(task, t) {
+    var stamp = task.done
+      ? (task.doneAt || task.updatedAt || task.createdAt)
+      : (task.updatedAt || task.createdAt)
+    if (!stamp) return ''
+    var when = DSN.formatAge(stamp, t)
+    if (task.done) return t('task.timeDone', { when: when })
+    if (task.createdAt && task.updatedAt && task.updatedAt - task.createdAt > 60000) {
+      return t('task.timeEdited', { when: when })
+    }
+    return t('task.timeAdded', { when: when })
+  }
+
+  function taskFullStamp(task) {
+    var stamp = task.done
+      ? (task.doneAt || task.updatedAt || task.createdAt)
+      : (task.updatedAt || task.createdAt)
+    if (!stamp) return ''
+    try {
+      return new Date(stamp).toLocaleString()
+    } catch (error) {
+      return ''
+    }
+  }
+
+  /** One row: tick, text, the timestamp, delete. Dragging it reorders its list. */
+  DSN.TaskRow = function TaskRow(props) {
+    var store = props.store
+    var t = props.t || DSN.fallbackT
+    var note = props.note || {}
+    var task = props.task || {}
+    var stamp = taskTimeLabel(task, t)
+    var full = taskFullStamp(task)
+
+    function mark(element, name, on) {
+      if (element && element.classList) {
+        if (on) element.classList.add(name)
+        else element.classList.remove(name)
+      }
+    }
+
+    function onDragStart(event) {
+      taskDrag.noteId = note.id
+      taskDrag.taskId = task.id
+      try {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('application/x-dsn-task', task.id)
+        event.dataTransfer.setData('text/plain', task.text || '')
+      } catch (error) {
+        DSN.log('task drag start failed', error)
+      }
+      mark(event.currentTarget, 'is-dragging', true)
+    }
+
+    function onDragOver(event) {
+      if (!taskDrag.taskId || taskDrag.noteId !== note.id || taskDrag.taskId === task.id) return
+      extraPrevent(event)
+      try {
+        event.dataTransfer.dropEffect = 'move'
+      } catch (error) {
+        DSN.log('task drag over failed', error)
+      }
+      mark(event.currentTarget, 'is-drop-before', true)
+    }
+
+    function onDragLeave(event) {
+      mark(event.currentTarget, 'is-drop-before', false)
+    }
+
+    function onDrop(event) {
+      extraPrevent(event)
+      extraStop(event)
+      mark(event.currentTarget, 'is-drop-before', false)
+      if (!taskDrag.taskId || taskDrag.noteId !== note.id || taskDrag.taskId === task.id) return
+      store.actions.moveTask(note.id, taskDrag.taskId, task.id)
+      taskDrag.taskId = ''
+    }
+
+    function onDragEnd(event) {
+      taskDrag.noteId = ''
+      taskDrag.taskId = ''
+      mark(event.currentTarget, 'is-dragging', false)
+      mark(event.currentTarget, 'is-drop-before', false)
+    }
+
+    return h('div', {
+      className: 'dsn-task' + (task.done ? ' is-done' : ''),
+      draggable: props.draggable !== false,
+      'data-task-id': task.id,
+      'data-dsn-nodrag': '1',
+      onDragStart: onDragStart,
+      onDragOver: onDragOver,
+      onDragLeave: onDragLeave,
+      onDrop: onDrop,
+      onDragEnd: onDragEnd,
+    },
+      h('input', {
+        className: 'dsn-task-check',
+        type: 'checkbox',
+        checked: task.done === true,
+        'aria-label': task.text,
+        onChange: function () { store.actions.toggleTask(note.id, task.id) },
+      }),
+      h('span', { className: 'dsn-task-main' },
+        h('span', { className: 'dsn-task-text', title: task.text }, task.text),
+        stamp ? h('span', { className: 'dsn-task-time', title: full }, stamp) : null),
+      h('button', {
+        type: 'button',
+        className: 'dsn-task-remove',
+        'aria-label': t('task.remove'),
+        title: t('task.remove'),
+        tabIndex: -1,
+        onPointerDown: extraPrevent,
+        onClick: function (event) {
+          extraStop(event)
+          store.actions.removeTask(note.id, task.id)
+        },
+      }, h(DSN.Icon, { name: 'close', size: 11 })))
+  }
+
+  /**
+   * Every checklist of a note, each one a named group with its own add field.
+   * The sheet shows all of them; the aggregated to-do view passes `mode: 'view'`
+   * so finished rows and rows that miss the search stay out.
+   */
   DSN.TaskList = function TaskList(props) {
     var React = DSN.React
     var store = props.store
     var t = props.t || DSN.fallbackT
     var note = props.note || {}
+    var mode = props.mode === 'view' ? 'view' : 'sheet'
+    var hideDone = mode === 'view' && props.hideDone === true
+    var query = mode === 'view' && typeof props.query === 'string' ? props.query.toLowerCase() : ''
     var tasks = Array.isArray(note.tasks) ? note.tasks : []
+    var lists = Array.isArray(note.lists) ? note.lists.slice() : []
+    if (!lists.length) lists = [{ id: DSN.DEFAULT_LIST_ID, title: '', createdAt: 0 }]
+    var inputs = React.useRef({})
     var done = 0
-    for (var i = 0; i < tasks.length; i += 1) if (tasks[i].done) done += 1
-    var inputRef = React.useRef(null)
+    var i
 
-    function addFromInput() {
-      var node = inputRef.current
-      if (!node) return
-      var value = String(node.value || '').trim()
-      if (!value) return
-      if (store.actions.addTask(note.id, value)) node.value = ''
-      node.focus()
-    }
+    for (i = 0; i < tasks.length; i += 1) if (tasks[i].done) done += 1
 
-    function onAddKeyDown(event) {
-      if (event.key === 'Enter') {
-        extraPrevent(event)
-        extraStop(event)
-        addFromInput()
-      } else if (event.key === 'Escape') {
-        extraStop(event)
-        if (inputRef.current) inputRef.current.value = ''
+    function bindInput(listId) {
+      return function (node) {
+        if (node) inputs.current[listId] = node
+        else delete inputs.current[listId]
       }
     }
 
-    var rows = tasks.map(function (task) {
-      return h('div', {
-        key: task.id,
-        className: 'dsn-task' + (task.done ? ' is-done' : ''),
-        'data-dsn-nodrag': '1',
-      },
-        h('input', {
-          className: 'dsn-task-check',
-          type: 'checkbox',
-          checked: task.done === true,
-          'aria-label': task.text,
-          onChange: function () { store.actions.toggleTask(note.id, task.id) },
-        }),
-        h('span', { className: 'dsn-task-text', title: task.text }, task.text),
-        h('button', {
-          type: 'button',
-          className: 'dsn-task-remove',
-          'aria-label': t('task.remove'),
-          title: t('task.remove'),
-          tabIndex: -1,
-          onPointerDown: extraPrevent,
-          onClick: function (event) {
-            extraStop(event)
-            store.actions.removeTask(note.id, task.id)
+    function addToList(listId) {
+      var node = inputs.current[listId]
+      if (!node) return
+      var value = String(node.value || '').trim()
+      if (!value) return
+      if (store.actions.addTask(note.id, value, listId)) node.value = ''
+      node.focus()
+    }
+
+    function addKeyDown(listId) {
+      return function (event) {
+        if (event.key === 'Enter') {
+          extraPrevent(event)
+          extraStop(event)
+          addToList(listId)
+        } else if (event.key === 'Escape') {
+          extraStop(event)
+          if (inputs.current[listId]) inputs.current[listId].value = ''
+        }
+      }
+    }
+
+    function renameKeyDown(event) {
+      if (event.key === 'Enter') {
+        extraPrevent(event)
+        event.currentTarget.blur()
+      }
+    }
+
+    var groups = lists.map(function (list) {
+      var rows = []
+      var total = 0
+      var listDone = 0
+      for (var j = 0; j < tasks.length; j += 1) {
+        var task = tasks[j]
+        if (task.listId !== list.id) continue
+        total += 1
+        if (task.done) listDone += 1
+        if (hideDone && task.done) continue
+        if (query && String(task.text || '').toLowerCase().indexOf(query) < 0) continue
+        rows.push(task)
+      }
+      if (mode === 'view' && !rows.length) return null
+      var nameNode = mode === 'view'
+        ? (list.title ? h('span', { className: 'dsn-checklist-label' }, list.title) : null)
+        : h('input', {
+          className: 'dsn-checklist-title',
+          type: 'text',
+          defaultValue: list.title || '',
+          placeholder: t('list.placeholder'),
+          'aria-label': t('list.placeholder'),
+          spellCheck: false,
+          'data-dsn-nodrag': '1',
+          onKeyDown: renameKeyDown,
+          onBlur: function (event) {
+            store.actions.renameList(note.id, list.id, event.target.value)
           },
-        }, h(DSN.Icon, { name: 'close', size: 11 })))
+        })
+      // The aggregated view already shows the note's own progress bar, so an
+      // unnamed single checklist needs no head row at all.
+      var showHead = mode !== 'view' || !!list.title || lists.length > 1
+      return h('div', { key: list.id, className: 'dsn-checklist', 'data-list-id': list.id },
+        showHead
+          ? h('div', { className: 'dsn-checklist-head' },
+            nameNode,
+            total
+              ? h('span', { className: 'dsn-tasks-progress' }, t('task.progress', { done: listDone, total: total }))
+              : null,
+            mode === 'view'
+              ? null
+              : h('button', {
+                type: 'button',
+                className: 'dsn-checklist-remove',
+                'aria-label': t('list.remove'),
+                title: t('list.remove'),
+                tabIndex: -1,
+                'data-dsn-nodrag': '1',
+                onPointerDown: extraPrevent,
+                onClick: function (event) {
+                  extraStop(event)
+                  store.actions.removeList(note.id, list.id)
+                },
+              }, h(DSN.Icon, { name: 'close', size: 11 })))
+          : null,
+        rows.map(function (task) {
+          return h(DSN.TaskRow, { key: task.id, store: store, t: t, note: note, task: task })
+        }),
+        h('div', { className: 'dsn-task-add', 'data-dsn-nodrag': '1' },
+          h(DSN.Icon, { name: 'plus', size: 12 }),
+          h('input', {
+            ref: bindInput(list.id),
+            className: 'dsn-task-input',
+            type: 'text',
+            placeholder: t('task.placeholder'),
+            'aria-label': t('task.add'),
+            spellCheck: false,
+            'data-dsn-nodrag': '1',
+            onKeyDown: addKeyDown(list.id),
+          })))
     })
 
-    var showTitle = !!props.sheet
-    var head = (showTitle || tasks.length)
+    var head = (props.sheet || tasks.length)
       ? h('div', { className: 'dsn-tasks-head' },
-        showTitle ? h('span', { className: 'dsn-tasks-title' }, t('task.title')) : null,
+        props.sheet ? h('span', { className: 'dsn-tasks-title' }, t('task.title')) : null,
         tasks.length
           ? h('span', { className: 'dsn-tasks-progress' }, t('task.progress', { done: done, total: tasks.length }))
           : null,
@@ -451,21 +666,26 @@
           : null)
       : null
 
-    return h('div', { className: 'dsn-tasks' + (props.sheet ? ' dsn-tasks--sheet' : ''), 'data-dsn-nodrag': '1' },
+    return h('div', {
+      className: 'dsn-tasks' + (props.sheet ? ' dsn-tasks--sheet' : '') + (mode === 'view' ? ' dsn-tasks--view' : ''),
+      'data-dsn-nodrag': '1',
+    },
       head,
-      rows,
-      h('div', { className: 'dsn-task-add' },
-        h(DSN.Icon, { name: 'plus', size: 12 }),
-        h('input', {
-          ref: inputRef,
-          className: 'dsn-task-input',
-          type: 'text',
-          placeholder: t('task.placeholder'),
-          'aria-label': t('task.add'),
-          spellCheck: false,
+      groups,
+      mode === 'view'
+        ? null
+        : h('button', {
+          type: 'button',
+          className: 'dsn-checklist-new',
           'data-dsn-nodrag': '1',
-          onKeyDown: onAddKeyDown,
-        })))
+          onPointerDown: extraPrevent,
+          onClick: function (event) {
+            extraStop(event)
+            store.actions.addList(note.id, '')
+          },
+        },
+          h(DSN.Icon, { name: 'plus', size: 12 }),
+          h('span', null, t('list.new'))))
   }
 
   /* ------------------------------------------------------------------ *
@@ -770,33 +990,14 @@
             h(DSN.PriorityPill, { t: t, priority: note.priority }),
             h('span', { className: 'dsn-tasksgroup-label' }, title),
             h('span', { className: 'dsn-tasksgroup-count' }, t('tasks.openTasks', { n: group.open }))),
-          group.rows.map(function (row) {
-            return h('div', {
-              key: row.task.id,
-              className: 'dsn-task' + (row.task.done ? ' is-done' : ''),
-            },
-              h('input', {
-                className: 'dsn-task-check',
-                type: 'checkbox',
-                checked: row.task.done === true,
-                'aria-label': row.task.text,
-                onChange: function () { store.actions.toggleTask(note.id, row.task.id) },
-              }),
-              h('span', { className: 'dsn-task-text', title: row.task.text }, row.task.text),
-              h('button', {
-                type: 'button',
-                className: 'dsn-task-remove',
-                'aria-label': t('task.remove'),
-                title: t('task.remove'),
-                tabIndex: -1,
-                onPointerDown: extraPrevent,
-                onClick: function (event) {
-                  extraStop(event)
-                  store.actions.removeTask(note.id, row.task.id)
-                },
-              }, h(DSN.Icon, { name: 'close', size: 11 })))
-          }),
-          h(DSN.TaskAdder, { key: 'add', store: store, t: t, noteId: note.id }))
+          h(DSN.TaskList, {
+            store: store,
+            t: t,
+            note: note,
+            mode: 'view',
+            hideDone: hideDone,
+            query: query,
+          }))
       }))
   }
 
@@ -871,6 +1072,36 @@
     '.dsn-task-input { flex: 1 1 auto; border: 0; background: transparent; outline: none; font-size: 12px;',
     '  color: var(--dsw-alias-label-primary, #0f1115); padding: 3px 0; min-width: 0; }',
     '.dsn-task-input::placeholder { color: var(--dsw-alias-label-tertiary, #adb2b8); }',
+    /* named checklists: one group per list, each with its own add field */
+    '.dsn-checklist { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 0; }',
+    '.dsn-checklist + .dsn-checklist { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--dsw-alias-border-l2, rgba(11,12,15,0.08)); }',
+    '.dsn-checklist-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 2px; }',
+    '.dsn-checklist-title { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; outline: none;',
+    '  font-family: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 1px 0;',
+    '  color: var(--dsw-alias-label-secondary, #6b7280); border-bottom: 1px dashed transparent; }',
+    '.dsn-checklist-title:hover { border-bottom-color: var(--dsw-alias-border-l2, rgba(11,12,15,0.12)); }',
+    '.dsn-checklist-title:focus { color: var(--dsw-alias-label-primary, #0f1115); border-bottom-color: var(--dsw-alias-state-business-primary, #4176e6); }',
+    '.dsn-checklist-title::placeholder { color: var(--dsw-alias-label-tertiary, #adb2b8); font-weight: 500; }',
+    '.dsn-checklist-label { flex: 1 1 auto; min-width: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.02em;',
+    '  color: var(--dsw-alias-label-secondary, #6b7280); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.dsn-checklist-remove { flex: 0 0 auto; width: 16px; height: 16px; display: inline-flex; align-items: center;',
+    '  justify-content: center; border: 0; background: transparent; border-radius: 4px; padding: 0; cursor: pointer;',
+    '  color: var(--dsw-alias-label-tertiary, #adb2b8); opacity: 0; }',
+    '.dsn-checklist:hover .dsn-checklist-remove, .dsn-checklist-remove:focus-visible { opacity: 1; }',
+    '.dsn-checklist-new { display: inline-flex; align-items: center; gap: 5px; margin: 6px 0 0; padding: 4px 8px;',
+    '  border: 1px dashed var(--dsw-alias-border-l2, rgba(11,12,15,0.14)); border-radius: 7px; background: transparent;',
+    '  color: var(--dsw-alias-label-tertiary, #adb2b8); font-family: inherit; font-size: 11px; cursor: pointer; }',
+    '.dsn-checklist-new:hover { color: var(--dsw-alias-label-secondary, #6b7280); background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.04)); }',
+    '.dsn-task-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }',
+    '.dsn-task-text { flex: 0 0 auto; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary, #0f1115);',
+    '  word-break: break-word; min-width: 0; }',
+    '.dsn-task-time { font-size: 10px; line-height: 1.3; color: var(--dsw-alias-label-tertiary, #adb2b8); }',
+    '.dsn-task.is-dragging { opacity: 0.45; }',
+    '.dsn-task.is-drop-before { box-shadow: inset 0 2px 0 var(--dsw-alias-state-business-primary, #4176e6); }',
+    '.dsn-tasks--view .dsn-task-add { padding-top: 2px; }',
+    '.dsn-tasks--view .dsn-checklist-title { font-size: 10.5px; }',
+    '.dsn-tasks--view .dsn-checklist-new { display: none; }',
+    '.dsn-tasks--view .dsn-checklist-remove { display: none; }',
     /* comments */
     '.dsn-comments { display: flex; flex-direction: column; gap: 6px; padding: 10px 0 0; margin-top: 10px;',
     '  border-top: 1px solid var(--dsw-alias-border-l2, rgba(11,12,15,0.08)); }',
