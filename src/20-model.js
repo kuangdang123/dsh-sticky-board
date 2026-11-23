@@ -19,6 +19,14 @@ DSN.PRIORITY_RANK = { urgent: 3, high: 2, normal: 1, low: 0 }
 /** Checklists and comment threads are bounded so one note cannot blow the document up. */
 DSN.MAX_TASKS = 60
 DSN.MAX_TASK_TEXT = 200
+/**
+ * A note can hold several named checklists. The tasks stay FLAT in `note.tasks`
+ * with a `listId` pointing at one entry of `note.lists`, so an older payload (or
+ * another machine on an older bundle) still reads them as one checklist.
+ */
+DSN.MAX_LISTS = 12
+DSN.MAX_LIST_TITLE = 40
+DSN.DEFAULT_LIST_ID = 'list-default'
 DSN.MAX_COMMENTS = 80
 DSN.MAX_COMMENT_HTML = 4000
 /**
@@ -65,13 +73,39 @@ DSN.emptyState = function (t) {
   }
 }
 
-/** One checklist item: plain text, so it stays readable in the JSON document. */
+/**
+ * One checklist item: plain text, so it stays readable in the JSON document.
+ * `createdAt` / `updatedAt` / `doneAt` drive the single timestamp the row shows:
+ * when it was added, when it was ticked, or when it last changed.
+ */
 function normalizeTask(item) {
   if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return null
+  var done = item.done === true
+  var createdAt = Number(item.createdAt)
+  if (!isFinite(createdAt) || createdAt <= 0) createdAt = 0
+  var updatedAt = Number(item.updatedAt)
+  if (!isFinite(updatedAt) || updatedAt <= 0) updatedAt = createdAt
+  var doneAt = Number(item.doneAt)
+  if (!isFinite(doneAt) || doneAt <= 0) doneAt = 0
   return {
     id: item.id,
     text: String(item.text == null ? '' : item.text).slice(0, DSN.MAX_TASK_TEXT),
-    done: item.done === true,
+    done: done,
+    listId: typeof item.listId === 'string' && item.listId ? item.listId : DSN.DEFAULT_LIST_ID,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    doneAt: done ? doneAt || updatedAt || createdAt : 0,
+  }
+}
+
+/** One named checklist. Tasks carry the id; the list itself only names the group. */
+function normalizeChecklist(item) {
+  if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return null
+  var title = typeof item.title === 'string' ? item.title.replace(/\s+/g, ' ').trim() : ''
+  return {
+    id: item.id,
+    title: title.slice(0, DSN.MAX_LIST_TITLE),
+    createdAt: Number(item.createdAt) || 0,
   }
 }
 
@@ -94,6 +128,31 @@ function normalizeTaskList(raw) {
   for (var i = 0; i < list.length && out.length < DSN.MAX_TASKS; i += 1) {
     var task = normalizeTask(list[i])
     if (task) out.push(task)
+  }
+  return out
+}
+
+/**
+ * Keep the declared checklists, and materialise an entry for every `listId` a
+ * task points at — a task must never become unreachable because its group went
+ * missing (old payload, hand-edited file, a merge that dropped the list).
+ */
+function normalizeChecklists(raw, tasks) {
+  var list = Array.isArray(raw) ? raw : []
+  var out = []
+  var seen = {}
+  for (var i = 0; i < list.length && out.length < DSN.MAX_LISTS; i += 1) {
+    var checklist = normalizeChecklist(list[i])
+    if (!checklist || seen[checklist.id]) continue
+    seen[checklist.id] = true
+    out.push(checklist)
+  }
+  var pending = Array.isArray(tasks) ? tasks : []
+  for (var j = 0; j < pending.length; j += 1) {
+    var listId = pending[j].listId
+    if (!listId || seen[listId]) continue
+    seen[listId] = true
+    out.push({ id: listId, title: '', createdAt: 0 })
   }
   return out
 }
@@ -209,6 +268,7 @@ function normalizeHistory(item) {
 DSN.normalizeVersion = normalizeVersion
 DSN.normalizeHistory = normalizeHistory
 DSN.normalizeTaskList = normalizeTaskList
+DSN.normalizeChecklists = normalizeChecklists
 DSN.normalizeCommentList = normalizeCommentList
 DSN.normalizeOrigin = normalizeOrigin
 DSN.normalizeSource = normalizeSource
@@ -232,6 +292,7 @@ DSN.normalizeState = function (raw, t) {
   var notes = Array.isArray(raw.notes) ? raw.notes.filter(function (item) {
     return item && typeof item.id === 'string'
   }).map(function (item) {
+    var tasks = normalizeTaskList(item.tasks)
     return {
       id: item.id,
       sectionId: knownSections.has(item.sectionId) ? item.sectionId : sections[0].id,
@@ -246,7 +307,8 @@ DSN.normalizeState = function (raw, t) {
       pinned: item.pinned === true,
       deletedAt: Number(item.deletedAt) || null,
       priority: DSN.PRIORITY_RANK[item.priority] === undefined ? DSN.DEFAULT_PRIORITY : item.priority,
-      tasks: normalizeTaskList(item.tasks),
+      tasks: tasks,
+      lists: normalizeChecklists(item.lists, tasks),
       comments: normalizeCommentList(item.comments),
       history: normalizeHistory(item.history),
     }
@@ -653,6 +715,7 @@ DSN.createStore = function (options) {
       var html = String(input.html || '')
       if (html.length > DSN.MAX_HTML) html = html.slice(0, DSN.MAX_HTML)
       var text = String(input.text || '')
+      var tasks = normalizeTaskList(input.tasks)
       var note = {
         id: input.id || DSN.uid('note'),
         sectionId: sectionId,
@@ -667,7 +730,8 @@ DSN.createStore = function (options) {
         pinned: input.pinned === true,
         deletedAt: null,
         priority: DSN.PRIORITY_RANK[input.priority] === undefined ? DSN.DEFAULT_PRIORITY : input.priority,
-        tasks: normalizeTaskList(input.tasks),
+        tasks: tasks,
+        lists: normalizeChecklists(input.lists, tasks),
         comments: normalizeCommentList(input.comments),
         history: normalizeHistory(input.history),
       }
@@ -763,8 +827,13 @@ DSN.createStore = function (options) {
         return Object.assign({}, note, { priority: next, updatedAt: Date.now(), history: touchHistory(note) })
       })
     },
-    /* -------------------- checklist --------------------- */
-    addTask: function (noteId, text) {
+    /* -------------------- checklists --------------------- */
+    /**
+     * Append an item to one checklist. The list defaults to the note's first one,
+     * and a note without any named list gets a default entry, so a to-do typed on
+     * an old note keeps working exactly like before.
+     */
+    addTask: function (noteId, text, listId) {
       var value = String(text == null ? '' : text).replace(/\s+/g, ' ').trim().slice(0, DSN.MAX_TASK_TEXT)
       if (!value) return null
       var taskId = null
@@ -772,37 +841,134 @@ DSN.createStore = function (options) {
         if (note.id !== noteId) return note
         var tasks = (note.tasks || []).slice()
         if (tasks.length >= DSN.MAX_TASKS) return note
+        var lists = (note.lists || []).slice()
+        var targetId = typeof listId === 'string' && listId ? listId : (lists[0] ? lists[0].id : DSN.DEFAULT_LIST_ID)
+        var known = false
+        for (var i = 0; i < lists.length; i += 1) if (lists[i].id === targetId) known = true
+        if (!known) {
+          if (lists.length >= DSN.MAX_LISTS) return note
+          lists.push({ id: targetId, title: '', createdAt: 0 })
+        }
+        var now = Date.now()
         taskId = DSN.uid('task')
-        tasks.push({ id: taskId, text: value, done: false })
-        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
+        tasks.push({
+          id: taskId,
+          text: value,
+          done: false,
+          listId: targetId,
+          createdAt: now,
+          updatedAt: now,
+          doneAt: 0,
+        })
+        return Object.assign({}, note, { tasks: tasks, lists: lists, updatedAt: now, history: touchHistory(note) })
       })
       return taskId
+    },
+    /** Add an empty named checklist; returns its id, or null when the note is full. */
+    addList: function (noteId, title) {
+      var listId = null
+      var value = String(title == null ? '' : title).replace(/\s+/g, ' ').trim().slice(0, DSN.MAX_LIST_TITLE)
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var lists = (note.lists || []).slice()
+        if (lists.length >= DSN.MAX_LISTS) return note
+        listId = DSN.uid('list')
+        lists.push({ id: listId, title: value, createdAt: Date.now() })
+        return Object.assign({}, note, { lists: lists, updatedAt: Date.now(), history: touchHistory(note) })
+      })
+      return listId
+    },
+    renameList: function (noteId, listId, title) {
+      var value = String(title == null ? '' : title).replace(/\s+/g, ' ').trim().slice(0, DSN.MAX_LIST_TITLE)
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var found = false
+        var lists = (note.lists || []).map(function (list) {
+          if (list.id !== listId || list.title === value) return list
+          found = true
+          return Object.assign({}, list, { title: value })
+        })
+        return found ? Object.assign({}, note, { lists: lists, updatedAt: Date.now(), history: touchHistory(note) }) : note
+      })
+    },
+    /** Drop a checklist together with the items it owned. */
+    removeList: function (noteId, listId) {
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var lists = (note.lists || []).filter(function (list) { return list.id !== listId })
+        if (lists.length === (note.lists || []).length) return note
+        var tasks = (note.tasks || []).filter(function (task) { return task.listId !== listId })
+        return Object.assign({}, note, { lists: lists, tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
+      })
     },
     setTaskText: function (noteId, taskId, text) {
       var value = String(text == null ? '' : text).replace(/\s+/g, ' ').trim().slice(0, DSN.MAX_TASK_TEXT)
       if (!value) return
       withNotes(function (note) {
         if (note.id !== noteId) return note
-        var found = false
+        var changed = false
+        var now = Date.now()
         var tasks = (note.tasks || []).map(function (task) {
           if (task.id !== taskId || task.text === value) return task
-          found = true
-          return Object.assign({}, task, { text: value })
+          changed = true
+          return Object.assign({}, task, { text: value, updatedAt: now })
         })
-        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) }) : note
+        return changed ? Object.assign({}, note, { tasks: tasks, updatedAt: now, history: touchHistory(note) }) : note
       })
     },
+    /** Tick or untick one item; the row then shows the tick time or the last change. */
     toggleTask: function (noteId, taskId) {
       withNotes(function (note) {
         if (note.id !== noteId) return note
         var found = false
+        var now = Date.now()
         var tasks = (note.tasks || []).map(function (task) {
           if (task.id !== taskId) return task
           found = true
-          return Object.assign({}, task, { done: !task.done })
+          var done = !task.done
+          return Object.assign({}, task, {
+            done: done,
+            doneAt: done ? now : 0,
+            updatedAt: now,
+          })
         })
-        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) }) : note
+        return found ? Object.assign({}, note, { tasks: tasks, updatedAt: now, history: touchHistory(note) }) : note
       })
+    },
+    /** Reorder one item inside its own checklist; `beforeTaskId` null drops it last. */
+    moveTask: function (noteId, taskId, beforeTaskId) {
+      var moved = false
+      if (taskId && beforeTaskId && taskId === beforeTaskId) return false
+      withNotes(function (note) {
+        if (note.id !== noteId) return note
+        var tasks = (note.tasks || []).slice()
+        var from = -1
+        var i
+        for (i = 0; i < tasks.length; i += 1) if (tasks[i].id === taskId) from = i
+        if (from < 0) return note
+        var listId = tasks[from].listId
+        var slots = []
+        var orderIds = []
+        for (i = 0; i < tasks.length; i += 1) {
+          if (tasks[i].listId !== listId) continue
+          slots.push(i)
+          orderIds.push(tasks[i].id)
+        }
+        if (slots.length < 2) return note
+        var before = orderIds.slice()
+        var pos = orderIds.indexOf(taskId)
+        orderIds.splice(pos, 1)
+        var insertAt = beforeTaskId ? orderIds.indexOf(beforeTaskId) : -1
+        if (insertAt < 0) orderIds.push(taskId)
+        else orderIds.splice(insertAt, 0, taskId)
+        if (before.join('|') === orderIds.join('|')) return note
+        var byId = {}
+        for (i = 0; i < tasks.length; i += 1) byId[tasks[i].id] = tasks[i]
+        for (i = 0; i < slots.length; i += 1) tasks[slots[i]] = byId[orderIds[i]]
+        moved = true
+        return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now() })
+      })
+      return moved
     },
     removeTask: function (noteId, taskId) {
       withNotes(function (note) {
@@ -813,10 +979,13 @@ DSN.createStore = function (options) {
       })
     },
     /** Drop every finished item so a long checklist can be reset in one click. */
-    clearDoneTasks: function (noteId) {
+    clearDoneTasks: function (noteId, listId) {
       withNotes(function (note) {
         if (note.id !== noteId) return note
-        var tasks = (note.tasks || []).filter(function (task) { return !task.done })
+        var tasks = (note.tasks || []).filter(function (task) {
+          if (listId && task.listId !== listId) return true
+          return !task.done
+        })
         if (tasks.length === (note.tasks || []).length) return note
         return Object.assign({}, note, { tasks: tasks, updatedAt: Date.now(), history: touchHistory(note) })
       })

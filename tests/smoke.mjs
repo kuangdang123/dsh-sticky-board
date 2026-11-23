@@ -31,6 +31,18 @@ function check(name, condition, detail) {
   else failures.push(name + (detail ? ` — ${detail}` : ''))
 }
 function text() { return window.document.body.textContent || '' }
+/* Timers get starved when several test runs share the machine, so the timing
+ * sensitive checks poll for the state they expect instead of sleeping once. */
+async function waitFor(predicate, timeout = 2500, step = 40) {
+  const limit = Date.now() + timeout
+  for (;;) {
+    let value = null
+    try { value = predicate() } catch (error) { value = null }
+    if (value) return value
+    if (Date.now() >= limit) return null
+    await new Promise((resolve) => setTimeout(resolve, step))
+  }
+}
 function report() {
   const total = passes.length + failures.length
   if (failures.length === 0) {
@@ -497,11 +509,14 @@ check('mounted surface hides the floating chip',
 
 try { chipSurfaceRoot.unmount() } catch (error) { /* ignore */ }
 try { selectChatText() } catch (error) { /* ignore */ }
-await new Promise((resolve) => setTimeout(resolve, 300))
-const chipAfterUnmount = window.document.querySelector('.dsn-chip-layer button')
+const chipAfterUnmount = await waitFor(() => {
+  const node = window.document.querySelector('.dsn-chip-layer button')
+  return node && node.style.display !== 'none' ? node : null
+})
+const chipDisplay = window.document.querySelector('.dsn-chip-layer button')
 check('chip comes back when the surface goes away',
-  !!chipAfterUnmount && chipAfterUnmount.style.display !== 'none',
-  `display=${chipAfterUnmount && chipAfterUnmount.style.display}`)
+  !!chipAfterUnmount,
+  `display=${chipDisplay ? chipDisplay.style.display : 'missing'}`)
 
 // ------------------------------------------------- drag into composer ---
 const dropNoteId = store.actions.addNote({
@@ -955,8 +970,13 @@ if (composerEditor) {
   })
   check('the composer keeps focus while typing', document.activeElement === composerEditor,
     String(document.activeElement && document.activeElement.className))
-  // Let the editor's debounce hand the draft to React, the way typing does.
-  await new Promise((resolve) => setTimeout(resolve, 200))
+  // The editor debounces onChange by 120 ms before React sees the draft; the save
+  // button only enables once it does, so wait for that instead of a fixed sleep.
+  const composerSave = await waitFor(() => {
+    const button = document.querySelector('.dsn-composer .dsn-btn-primary')
+    return button && button.disabled === false ? button : null
+  })
+  check('the composer hands its draft to the board', !!composerSave)
   flushSync(() => {
     composerEditor.dispatchEvent(new window.KeyboardEvent('keydown', {
       key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true,
@@ -1176,6 +1196,92 @@ check('a note without to-dos still shows the to-do chip', !!taskChip,
   plainCard ? plainCard.textContent.slice(0, 100) : 'no card')
 store.actions.purgeNote(plainCardId)
 if (seededList) store.actions.purgeNote(seededList.id)
+
+// ------------------------- named checklists, timestamps and order ----------
+const listNoteId = store.actions.addNote({ html: '<p>多清单便签</p>', text: '多清单便签' })
+const shoppingList = store.actions.addList(listNoteId, '购物')
+const choresList = store.actions.addList(listNoteId, '家务')
+const readList = () => store.getSnapshot().notes.filter((note) => note.id === listNoteId)[0]
+check('a note can hold several named checklists', !!shoppingList && !!choresList
+  && readList().lists.length === 2, JSON.stringify(readList().lists))
+const milkId = store.actions.addTask(listNoteId, '牛奶', shoppingList)
+const floorId = store.actions.addTask(listNoteId, '拖地', choresList)
+const breadId = store.actions.addTask(listNoteId, '面包', shoppingList)
+check('every item keeps the checklist it was typed into',
+  readList().tasks.filter((task) => task.listId === shoppingList).length === 2
+  && readList().tasks.filter((task) => task.listId === choresList).length === 1,
+  JSON.stringify(readList().tasks.map((task) => task.listId)))
+check('a fresh item carries the moment it was added',
+  !!milkId && readList().tasks[0].createdAt > 0 && readList().tasks[0].doneAt === 0)
+const tickBefore = Date.now()
+flushSync(() => { store.actions.toggleTask(listNoteId, milkId) })
+const ticked = readList().tasks.filter((task) => task.id === milkId)[0]
+check('ticking records the completion time', ticked.done === true && ticked.doneAt >= tickBefore,
+  JSON.stringify({ done: ticked.done, doneAt: ticked.doneAt }))
+flushSync(() => { store.actions.toggleTask(listNoteId, milkId) })
+const unticked = readList().tasks.filter((task) => task.id === milkId)[0]
+check('unticking drops the completion time and stamps the change',
+  unticked.done === false && unticked.doneAt === 0 && unticked.updatedAt >= tickBefore,
+  JSON.stringify({ doneAt: unticked.doneAt, updatedAt: unticked.updatedAt }))
+const addedStamp = unticked.createdAt
+flushSync(() => { store.actions.setTaskText(listNoteId, milkId, '牛奶两盒') })
+const editedTask = readList().tasks.filter((task) => task.id === milkId)[0]
+check('editing an item keeps its added time and moves the change time',
+  editedTask.text === '牛奶两盒' && editedTask.createdAt === addedStamp && editedTask.updatedAt >= addedStamp,
+  JSON.stringify({ createdAt: editedTask.createdAt, updatedAt: editedTask.updatedAt }))
+const orderOf = (listId) => readList().tasks.filter((task) => task.listId === listId).map((task) => task.text)
+check('dropping an item before another reorders only that checklist',
+  store.actions.moveTask(listNoteId, breadId, milkId) === true
+  && orderOf(shoppingList).join(',') === '面包,牛奶两盒'
+  && orderOf(choresList).join(',') === '拖地',
+  JSON.stringify({ shopping: orderOf(shoppingList), chores: orderOf(choresList) }))
+check('dropping an item onto itself changes nothing',
+  store.actions.moveTask(listNoteId, milkId, milkId) === false)
+flushSync(() => { store.actions.renameList(listNoteId, choresList, ' 家务 ') })
+check('a checklist can be renamed',
+  readList().lists.filter((list) => list.id === choresList)[0].title === '家务',
+  JSON.stringify(readList().lists))
+flushSync(() => { store.actions.setDetail(listNoteId) })
+const sheetGroups = window.document.querySelectorAll('.dsn-sheet .dsn-checklist')
+const sheetTitles = window.document.querySelectorAll('.dsn-sheet .dsn-checklist-title')
+check('the note sheet shows one group per checklist', sheetGroups.length === 2,
+  sheetGroups.length + ' groups')
+check('every group is named and every row shows a timestamp',
+  sheetTitles.length === 2 && !!window.document.querySelector('.dsn-sheet .dsn-task .dsn-task-time'),
+  sheetGroups.length ? window.document.querySelector('.dsn-sheet .dsn-checklist').textContent.slice(0, 80) : 'no group')
+flushSync(() => { store.actions.setDetail(null) })
+flushSync(() => { store.actions.removeList(listNoteId, choresList) })
+check('deleting a checklist removes the items it owned',
+  readList().lists.length === 1 && readList().tasks.every((task) => task.listId === shoppingList),
+  JSON.stringify({ lists: readList().lists.length, tasks: readList().tasks.length }))
+check('a checklist id without a group is materialised on load', (() => {
+  const restored = DSN.normalizeState({
+    version: 1,
+    sections: [{ id: 'sec-x', name: 'X', order: 0 }],
+    notes: [{ id: 'n-x', sectionId: 'sec-x', html: '', text: '', tasks: [{ id: 't-x', text: '孤儿', listId: 'list-gone' }] }],
+    ui: { activeSectionId: 'sec-x' },
+  })
+  const note = restored.notes[0]
+  return note.lists.length === 1 && note.lists[0].id === 'list-gone' && note.tasks[0].listId === 'list-gone'
+})())
+check('checklists and timestamps survive a document round-trip', (() => {
+  const round = DSN.normalizeState(JSON.parse(JSON.stringify(store.getSnapshot())))
+  const note = round.notes.filter((item) => item.id === listNoteId)[0]
+  const task = note && note.tasks.filter((item) => item.id === milkId)[0]
+  return !!task && task.createdAt === addedStamp && note.lists.length === 1
+})())
+const taskOnlyId = store.actions.addNote({ html: '', text: '' })
+store.actions.addTask(taskOnlyId, '只住在待办里', shoppingList)
+const mixedId = store.actions.addNote({ html: '<p>正文</p>', text: '正文' })
+store.actions.addTask(mixedId, '正文里的待办', shoppingList)
+flushSync(() => { store.actions.setView('board') })
+check('a to-do-only note stays out of the 全部 board',
+  !window.document.querySelector('[data-note-id="' + taskOnlyId + '"]'))
+check('a note with a body and a checklist still shows on the board',
+  !!window.document.querySelector('[data-note-id="' + mixedId + '"]'))
+store.actions.purgeNote(taskOnlyId)
+store.actions.purgeNote(mixedId)
+store.actions.purgeNote(listNoteId)
 
 // ------------------------------------------------ autosave while editing ---
 const autosaveId = store.actions.addNote({ html: '<p>自动保存前</p>', text: '自动保存前' })

@@ -1123,6 +1123,58 @@ function frame() {
       await sleep(160)
     })
 
+    await step('a note keeps several checklists with stamped items and drag order', async function () {
+      openPanel()
+      store.actions.setView('board')
+      await sleep(140)
+      var noteId = store.actions.addNote({ html: '<p>多清单便签</p>', text: '多清单便签' })
+      store.actions.addList(noteId, '第一张清单')
+      store.actions.addList(noteId, '第二张清单')
+      store.actions.setDetail(noteId)
+      await sleep(280)
+      var groups = qa('.dsn-sheet .dsn-checklist')
+      assert(groups.length === 2, 'the sheet should show two checklists (' + groups.length + ')')
+      assert(qa('.dsn-sheet .dsn-checklist-title').length === 2, 'checklist titles are missing')
+      var listId = noteById(noteId).lists[0].id
+      var firstInput = q('.dsn-task-add .dsn-task-input', groups[0])
+      assert(firstInput, 'the checklist has no add field')
+      setInput(firstInput, '第一件事')
+      firstInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await sleep(260)
+      var stored = noteById(noteId)
+      assert(stored.tasks.length === 1, 'the typed item was not stored')
+      assert(stored.tasks[0].listId === listId, 'the item landed in the wrong checklist')
+      assert(stored.tasks[0].createdAt > 0, 'the item carries no added time')
+      var secondInput = q('.dsn-task-add .dsn-task-input', qa('.dsn-sheet .dsn-checklist')[0])
+      setInput(secondInput, '第二件事')
+      secondInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await sleep(260)
+      var groupSel = '.dsn-sheet .dsn-checklist[data-list-id="' + listId + '"]'
+      var rows = qa(groupSel + ' .dsn-task')
+      assert(rows.length === 2, 'expected two rows in the first checklist (' + rows.length + ')')
+      var topId = rows[0].getAttribute('data-task-id')
+      var bottomId = rows[1].getAttribute('data-task-id')
+      var transfer = new DataTransfer()
+      rows[1].dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      rows[0].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      rows[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      await sleep(260)
+      var reordered = noteById(noteId).tasks.filter(function (task) { return task.listId === listId })
+      assert(reordered[0].id === bottomId && reordered[1].id === topId,
+        'dropping the second row onto the first did not reorder (' + reordered.map(function (task) { return task.text }).join(',') + ')')
+      var topRow = q(groupSel + ' .dsn-task')
+      click(q('input[type="checkbox"]', topRow))
+      await sleep(260)
+      var ticked = noteById(noteId).tasks.filter(function (task) { return task.id === bottomId })[0]
+      assert(ticked.done === true && ticked.doneAt > 0, 'ticking did not store the completion time')
+      var stamp = q(groupSel + ' .dsn-task .dsn-task-time')
+      assert(stamp && stamp.textContent.trim().length > 0, 'the row shows no timestamp')
+      store.actions.setDetail(null)
+      await sleep(180)
+      store.actions.purgeNote(noteId)
+      await sleep(140)
+    })
+
     /* --------------------------------------------------------------- PiP */
     await step('PiP button degrades gracefully when unsupported', async function () {
       var supported = typeof window.documentPictureInPicture !== 'undefined'

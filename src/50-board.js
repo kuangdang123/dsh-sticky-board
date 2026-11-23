@@ -195,6 +195,20 @@ function boardOpenTasks(note) {
   return count
 }
 
+/**
+ * True for a note that exists only to hold checklists: it has items but no body
+ * of its own. Those live in the to-do view, so the note board keeps them out.
+ */
+function boardTaskOnly(note) {
+  if (!note) return false
+  var tasks = Array.isArray(note.tasks) ? note.tasks : null
+  if (!tasks || !tasks.length) return false
+  var text = String(note.text || '').trim()
+  if (text) return false
+  var body = String(note.html || '').replace(/<br\s*\/?>/gi, '').replace(/<\/?p>/gi, '').trim()
+  return !body
+}
+
 function boardReadSections(state, t) {
   var list = state && Array.isArray(state.sections)
     ? state.sections.filter(function (item) { return item && item.id }).slice()
@@ -1774,6 +1788,7 @@ function BoardBody(props) {
     }
     liveCount += 1
     taskCount += boardOpenTasks(item)
+    if (boardTaskOnly(item)) continue
     var sectionKey = item.sectionId || ''
     sectionCounts[sectionKey] = (sectionCounts[sectionKey] || 0) + 1
   }
@@ -1791,6 +1806,7 @@ function BoardBody(props) {
     for (i = 0; i < notes.length; i++) {
       var live = notes[i]
       if (!live || live.deletedAt) continue
+      if (boardTaskOnly(live)) continue
       if (activeId && live.sectionId !== activeId) continue
       if (priorityFilter !== 'all' && live.priority !== priorityFilter) continue
       if (hideDone && boardAllDone(live)) continue

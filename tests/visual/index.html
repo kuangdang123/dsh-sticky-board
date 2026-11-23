@@ -261,9 +261,11 @@
     if (tableNote) store.actions.setPriority(tableNote.id, 'urgent')
     if (todoNote) {
       store.actions.setPriority(todoNote.id, 'low')
-      store.actions.addTask(todoNote.id, '接进 better sidebar 的标签页')
-      store.actions.addTask(todoNote.id, '导出全部便签为 Markdown')
-      store.actions.addTask(todoNote.id, '补一份使用说明')
+      var weekList = store.actions.addList(todoNote.id, '本周')
+      var nextList = store.actions.addList(todoNote.id, '下周')
+      store.actions.addTask(todoNote.id, '接进 better sidebar 的标签页', weekList)
+      store.actions.addTask(todoNote.id, '导出全部便签为 Markdown', weekList)
+      store.actions.addTask(todoNote.id, '补一份使用说明', nextList)
       var seededTasks = store.getSnapshot().notes.filter(function (note) { return note.id === todoNote.id })[0]
       if (seededTasks && seededTasks.tasks && seededTasks.tasks[0]) {
         store.actions.toggleTask(todoNote.id, seededTasks.tasks[0].id)
@@ -317,6 +319,42 @@
         var historyHead = document.querySelector('.dsn-history-head')
         if (historyHead) historyHead.click()
       }, 320)
+    }
+    // `?scene=lists` seeds a note with several named checklists whose rows carry
+    // added / completed stamps, so a screenshot shows the multi-list sheet.
+    if (scene === 'lists') {
+      var listsId = store.actions.addNote({
+        html: '<p>周三上线前要收尾：接口回归、发布说明、灰度名单，发布之后再跟一天告警。</p>',
+        text: '周三上线前要收尾',
+        title: '上线收尾',
+      })
+      var beforeList = store.actions.addList(listsId, '发布前')
+      var afterList = store.actions.addList(listsId, '发布后')
+      var checkTask = store.actions.addTask(listsId, '接口回归通过', beforeList)
+      var noteTask = store.actions.addTask(listsId, '写好发布说明', beforeList)
+      var grayTask = store.actions.addTask(listsId, '整理灰度名单', beforeList)
+      var alertTask = store.actions.addTask(listsId, '盯一天告警', afterList)
+      store.actions.addTask(listsId, '收集反馈', afterList)
+      var stampNow = Date.now()
+      var stampTask = function (taskId, addedAgo, doneAgo) {
+        var live = store.getSnapshot().notes.filter(function (note) { return note.id === listsId })[0]
+        var tasks = live.tasks.map(function (task) {
+          if (task.id !== taskId) return task
+          var next = Object.assign({}, task, { createdAt: stampNow - addedAgo, updatedAt: stampNow - addedAgo })
+          if (doneAgo) {
+            next.done = true
+            next.doneAt = stampNow - doneAgo
+            next.updatedAt = stampNow - doneAgo
+          }
+          return next
+        })
+        store.actions.updateNote(listsId, { tasks: tasks })
+      }
+      stampTask(checkTask, 3 * 60 * 60 * 1000, 42 * 60 * 1000)
+      stampTask(noteTask, 2 * 60 * 60 * 1000, 0)
+      stampTask(grayTask, 90 * 60 * 1000, 0)
+      stampTask(alertTask, 40 * 60 * 1000, 0)
+      store.actions.setDetail(listsId)
     }
     var size = String(params.get('panel') || '').split('x')
     if (size.length === 2) {
