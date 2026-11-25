@@ -49,6 +49,8 @@
     'list.new': '新建清单',
     'list.placeholder': '清单名称',
     'list.remove': '删除清单',
+    'list.all': '全部清单',
+    'list.filter': '按清单筛选',
     'comment.title': '评论',
     'comment.placeholder': '写下评论，Enter 发送，Shift+Enter 换行',
     'comment.send': '发送',
@@ -64,6 +66,7 @@
     'tasks.openTasks': '{n} 条待办',
     'tasks.groupNote': '便签',
     'tasks.empty': '所有便签都没有未完成的待办',
+    'tasks.emptyList': '「{name}」里没有未完成的待办',
     'tasks.summary': '{open} 条未完成 · {notes} 个便签',
     'tasks.emptySection': '这个分区还没有待办',
     'tasks.emptyHint': '待办来自便签里的清单。在下面写一条，回车就会新建一个「待办清单」便签。',
@@ -99,6 +102,8 @@
     'list.new': 'New list',
     'list.placeholder': 'List name',
     'list.remove': 'Delete list',
+    'list.all': 'All lists',
+    'list.filter': 'Filter by list',
     'comment.title': 'Comments',
     'comment.placeholder': 'Write a comment — Enter sends, Shift+Enter breaks the line',
     'comment.send': 'Send',
@@ -114,6 +119,7 @@
     'tasks.openTasks': '{n} open',
     'tasks.groupNote': 'Note',
     'tasks.empty': 'No open to-dos across all notes',
+    'tasks.emptyList': 'Nothing open in “{name}”',
     'tasks.summary': '{open} open across {notes} notes',
     'tasks.emptySection': 'No to-dos in this section yet',
     'tasks.emptyHint': 'To-dos live in the checklist of a note. Type one below and press Enter to create a to-do note.',
@@ -380,12 +386,6 @@
    * ------------------------------------------------------------------ */
 
   /**
-   * Which item is being dragged, and out of which note. `dragover` cannot read
-   * the payload, so the row keeps the id in plain module state instead.
-   */
-  var taskDrag = { noteId: '', taskId: '' }
-
-  /**
    * The single timestamp a row shows: when it was ticked off, or when it last
    * changed, or when it was added — in that order of preference.
    */
@@ -414,7 +414,7 @@
     }
   }
 
-  /** One row: tick, text, the timestamp, delete. Dragging it reorders its list. */
+  /** One row: tick, the text, the stamp at the right edge, delete. */
   DSN.TaskRow = function TaskRow(props) {
     var store = props.store
     var t = props.t || DSN.fallbackT
@@ -422,68 +422,22 @@
     var task = props.task || {}
     var stamp = taskTimeLabel(task, t)
     var full = taskFullStamp(task)
-
-    function mark(element, name, on) {
-      if (element && element.classList) {
-        if (on) element.classList.add(name)
-        else element.classList.remove(name)
-      }
-    }
-
-    function onDragStart(event) {
-      taskDrag.noteId = note.id
-      taskDrag.taskId = task.id
-      try {
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData('application/x-dsn-task', task.id)
-        event.dataTransfer.setData('text/plain', task.text || '')
-      } catch (error) {
-        DSN.log('task drag start failed', error)
-      }
-      mark(event.currentTarget, 'is-dragging', true)
-    }
-
-    function onDragOver(event) {
-      if (!taskDrag.taskId || taskDrag.noteId !== note.id || taskDrag.taskId === task.id) return
-      extraPrevent(event)
-      try {
-        event.dataTransfer.dropEffect = 'move'
-      } catch (error) {
-        DSN.log('task drag over failed', error)
-      }
-      mark(event.currentTarget, 'is-drop-before', true)
-    }
-
-    function onDragLeave(event) {
-      mark(event.currentTarget, 'is-drop-before', false)
-    }
-
-    function onDrop(event) {
-      extraPrevent(event)
-      extraStop(event)
-      mark(event.currentTarget, 'is-drop-before', false)
-      if (!taskDrag.taskId || taskDrag.noteId !== note.id || taskDrag.taskId === task.id) return
-      store.actions.moveTask(note.id, taskDrag.taskId, task.id)
-      taskDrag.taskId = ''
-    }
-
-    function onDragEnd(event) {
-      taskDrag.noteId = ''
-      taskDrag.taskId = ''
-      mark(event.currentTarget, 'is-dragging', false)
-      mark(event.currentTarget, 'is-drop-before', false)
+    var drag = props.drag || null
+    var classes = 'dsn-task'
+    if (task.done) classes += ' is-done'
+    if (drag && drag.taskId === task.id) classes += ' is-dragging'
+    if (drag && drag.taskId !== task.id && drag.overId === task.id) {
+      classes += drag.after === true ? ' is-drop-after' : ' is-drop-before'
     }
 
     return h('div', {
-      className: 'dsn-task' + (task.done ? ' is-done' : ''),
-      draggable: props.draggable !== false,
+      className: classes,
       'data-task-id': task.id,
+      'data-task-list': task.listId || DSN.DEFAULT_LIST_ID,
       'data-dsn-nodrag': '1',
-      onDragStart: onDragStart,
-      onDragOver: onDragOver,
-      onDragLeave: onDragLeave,
-      onDrop: onDrop,
-      onDragEnd: onDragEnd,
+      onPointerDown: function (event) {
+        if (typeof props.onRowPointerDown === 'function') props.onRowPointerDown(event, task)
+      },
     },
       h('input', {
         className: 'dsn-task-check',
@@ -492,9 +446,8 @@
         'aria-label': task.text,
         onChange: function () { store.actions.toggleTask(note.id, task.id) },
       }),
-      h('span', { className: 'dsn-task-main' },
-        h('span', { className: 'dsn-task-text', title: task.text }, task.text),
-        stamp ? h('span', { className: 'dsn-task-time', title: full }, stamp) : null),
+      h('span', { className: 'dsn-task-text', title: task.text }, task.text),
+      stamp ? h('span', { className: 'dsn-task-time', title: full }, stamp) : null,
       h('button', {
         type: 'button',
         className: 'dsn-task-remove',
@@ -526,6 +479,11 @@
     var lists = Array.isArray(note.lists) ? note.lists.slice() : []
     if (!lists.length) lists = [{ id: DSN.DEFAULT_LIST_ID, title: '', createdAt: 0 }]
     var inputs = React.useRef({})
+    var bodyRef = React.useRef(null)
+    var dragPair = React.useState(null)
+    var drag = dragPair[0]
+    var setDrag = dragPair[1]
+    var dragRef = React.useRef(null)
     var done = 0
     var i
 
@@ -567,7 +525,122 @@
       }
     }
 
+    /**
+     * The rows of one checklist, in visual order. Pointer dragging needs no
+     * native HTML5 drag: the row follows the pointer and the model gets one
+     * `moveTask` on release, which also lets a row move DOWN a step (a plain
+     * "insert before the target" drop cannot express that).
+     */
+    function rowEntries(listId) {
+      var root = bodyRef.current
+      var out = []
+      if (!root) return out
+      var groups = root.querySelectorAll('.dsn-checklist')
+      for (var g = 0; g < groups.length; g += 1) {
+        if (groups[g].getAttribute('data-list-id') !== listId) continue
+        var rows = groups[g].querySelectorAll('.dsn-task')
+        for (var r = 0; r < rows.length; r += 1) {
+          out.push({ id: rows[r].getAttribute('data-task-id'), el: rows[r] })
+        }
+      }
+      return out
+    }
+
+    function dropTarget(listId, taskId, y) {
+      var rows = rowEntries(listId)
+      var first = null
+      var last = null
+      for (var r = 0; r < rows.length; r += 1) {
+        if (rows[r].id === taskId) continue
+        var rect = rows[r].el.getBoundingClientRect()
+        if (!first) first = { id: rows[r].id, top: rect.top }
+        if (y >= rect.top && y <= rect.bottom) {
+          return { id: rows[r].id, after: y > rect.top + rect.height / 2 }
+        }
+        if (rect.bottom < y) last = { id: rows[r].id, after: true }
+      }
+      if (last) return last
+      if (first && y < first.top) return { id: first.id, after: false }
+      return null
+    }
+
+    function beginRowDrag(event, task) {
+      if (event.button && event.button !== 0) return
+      var origin = event.target
+      if (origin && typeof origin.closest === 'function' && origin.closest('input, button, textarea, a')) return
+      var listId = task.listId || DSN.DEFAULT_LIST_ID
+      var startX = event.clientX
+      var startY = event.clientY
+      var moved = false
+
+      function paint(next) {
+        var previous = dragRef.current
+        if (previous && next && previous.taskId === next.taskId
+          && previous.overId === next.overId && previous.after === next.after) return
+        if (!previous && !next) return
+        dragRef.current = next
+        setDrag(next)
+      }
+
+      function stopListening() {
+        window.removeEventListener('pointermove', onMove, true)
+        window.removeEventListener('pointerup', onUp, true)
+        window.removeEventListener('pointercancel', onCancel, true)
+        window.removeEventListener('keydown', onKey, true)
+        if (document.body && document.body.classList) document.body.classList.remove('dsn-task-dragging')
+      }
+
+      function onMove(moveEvent) {
+        if (!moved) {
+          if (Math.abs(moveEvent.clientY - startY) < 4 && Math.abs(moveEvent.clientX - startX) < 4) return
+          moved = true
+          if (document.body && document.body.classList) document.body.classList.add('dsn-task-dragging')
+        }
+        var hit = dropTarget(listId, task.id, moveEvent.clientY)
+        paint(hit ? { taskId: task.id, listId: listId, overId: hit.id, after: hit.after } : null)
+      }
+
+      function onUp() {
+        stopListening()
+        var final = dragRef.current
+        dragRef.current = null
+        setDrag(null)
+        if (!moved || !final || !final.overId || final.overId === task.id) return
+        var beforeId = null
+        if (final.after !== true) {
+          beforeId = final.overId
+        } else {
+          var rows = rowEntries(listId)
+          var at = -1
+          for (var r = 0; r < rows.length; r += 1) if (rows[r].id === final.overId) at = r
+          beforeId = at >= 0 && at + 1 < rows.length ? rows[at + 1].id : null
+        }
+        if (beforeId === task.id) return
+        store.actions.moveTask(note.id, task.id, beforeId)
+      }
+
+      function onCancel() {
+        moved = false
+        stopListening()
+        dragRef.current = null
+        setDrag(null)
+      }
+
+      function onKey(keyEvent) {
+        if (keyEvent.key !== 'Escape') return
+        extraStop(keyEvent)
+        onCancel()
+      }
+
+      window.addEventListener('pointermove', onMove, true)
+      window.addEventListener('pointerup', onUp, true)
+      window.addEventListener('pointercancel', onCancel, true)
+      window.addEventListener('keydown', onKey, true)
+    }
+
+    var listTitle = typeof props.listFilter === 'string' ? props.listFilter.trim() : ''
     var groups = lists.map(function (list) {
+      if (listTitle && String(list.title || '').trim() !== listTitle) return null
       var rows = []
       var total = 0
       var listDone = 0
@@ -623,7 +696,15 @@
               }, h(DSN.Icon, { name: 'close', size: 11 })))
           : null,
         rows.map(function (task) {
-          return h(DSN.TaskRow, { key: task.id, store: store, t: t, note: note, task: task })
+          return h(DSN.TaskRow, {
+            key: task.id,
+            store: store,
+            t: t,
+            note: note,
+            task: task,
+            drag: drag,
+            onRowPointerDown: beginRowDrag,
+          })
         }),
         h('div', { className: 'dsn-task-add', 'data-dsn-nodrag': '1' },
           h(DSN.Icon, { name: 'plus', size: 12 }),
@@ -667,6 +748,7 @@
       : null
 
     return h('div', {
+      ref: bodyRef,
       className: 'dsn-tasks' + (props.sheet ? ' dsn-tasks--sheet' : '') + (mode === 'view' ? ' dsn-tasks--view' : ''),
       'data-dsn-nodrag': '1',
     },
@@ -918,6 +1000,7 @@
    * ------------------------------------------------------------------ */
 
   DSN.TasksView = function TasksView(props) {
+    var React = DSN.React
     var t = props.t || DSN.fallbackT
     var store = props.store
     var state = props.state || {}
@@ -926,7 +1009,13 @@
     var query = typeof ui.search === 'string' ? ui.search.toLowerCase() : ''
     var hideDone = ui.hideDone === true
     var sectionId = props.sectionId || ''
+    var filterPair = React.useState('')
+    var listFilter = filterPair[0]
+    var setListFilter = filterPair[1]
     var groups = []
+    var titles = []
+    var titleOpen = {}
+    var titleSeen = {}
     var openCount = 0
     var i
     var j
@@ -937,12 +1026,24 @@
       if (sectionId && note.sectionId !== sectionId) continue
       var tasks = Array.isArray(note.tasks) ? note.tasks : []
       if (!tasks.length) continue
+      var lists = Array.isArray(note.lists) ? note.lists : []
+      var titleOf = {}
+      for (j = 0; j < lists.length; j += 1) titleOf[lists[j].id] = String(lists[j].title || '').trim()
       var rows = []
       var open = 0
       for (j = 0; j < tasks.length; j += 1) {
-        if (hideDone && tasks[j].done) continue
-        if (!tasks[j].done) open += 1
-        rows.push({ note: note, task: tasks[j] })
+        var task = tasks[j]
+        var listTitle = titleOf[task.listId] || ''
+        if (listTitle && !titleSeen[listTitle]) {
+          titleSeen[listTitle] = true
+          titles.push(listTitle)
+          titleOpen[listTitle] = 0
+        }
+        if (listTitle && !task.done) titleOpen[listTitle] = (titleOpen[listTitle] || 0) + 1
+        if (listFilter && listTitle !== listFilter) continue
+        if (hideDone && task.done) continue
+        if (!task.done) open += 1
+        rows.push({ note: note, task: task })
       }
       if (!rows.length) continue
       if (query && String(note.text || '').toLowerCase().indexOf(query) < 0) {
@@ -963,12 +1064,39 @@
       return (b.note.updatedAt || 0) - (a.note.updatedAt || 0)
     })
 
+    /* One chip per checklist name across every note: the same "发布前" list in
+     * two notes is one type, so the view can show a single kind of to-do. */
+    var chips = titles.length > 1 || listFilter
+      ? h('div', { className: 'dsn-taskschips', role: 'tablist', 'aria-label': t('list.all') },
+        h('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': listFilter ? 'false' : 'true',
+          className: 'dsn-taskschip' + (listFilter ? '' : ' is-on'),
+          'data-dsn-nodrag': '1',
+          onClick: function () { setListFilter('') },
+        }, t('list.all')),
+        titles.map(function (title) {
+          var active = listFilter === title
+          return h('button', {
+            key: title,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': active ? 'true' : 'false',
+            className: 'dsn-taskschip' + (active ? ' is-on' : ''),
+            'data-dsn-nodrag': '1',
+            onClick: function () { setListFilter(active ? '' : title) },
+          }, title, h('span', { className: 'dsn-taskschip-count' }, String(titleOpen[title] || 0)))
+        }))
+      : null
+
     if (!groups.length) {
       return h('div', { className: 'dsn-tasksview' },
+        chips,
         h('div', { className: 'dsn-empty' },
           h('span', { className: 'dsn-empty-icon', 'aria-hidden': 'true' },
             h(DSN.Icon, { name: 'check', size: 20 })),
-          h('p', { className: 'dsn-empty-text' }, t('tasks.empty')),
+          h('p', { className: 'dsn-empty-text' }, t(listFilter ? 'tasks.emptyList' : 'tasks.empty', { name: listFilter })),
           h('p', { className: 'dsn-empty-hint' }, t('tasks.emptyHint'))),
         h(DSN.TaskAdder, { store: store, t: t, create: true }))
     }
@@ -977,6 +1105,7 @@
       h('div', { className: 'dsn-tasks-summary' },
         h(DSN.Icon, { name: 'check', size: 12 }),
         h('span', null, t('tasks.summary', { open: openCount, notes: groups.length }))),
+      chips,
       groups.map(function (group) {
         var note = group.note
         var title = note.title || DSN.headline(note.text || '', 48) || t('detail.title')
@@ -997,6 +1126,7 @@
             mode: 'view',
             hideDone: hideDone,
             query: query,
+            listFilter: listFilter,
           }))
       }))
   }
@@ -1058,7 +1188,7 @@
     '.dsn-tasks-clear { border: 0; background: transparent; color: var(--dsw-alias-label-tertiary, #adb2b8);',
     '  font-size: 10.5px; cursor: pointer; padding: 2px 4px; border-radius: 4px; }',
     '.dsn-tasks-clear:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.06)); color: var(--dsw-alias-label-secondary, #6b7280); }',
-    '.dsn-task { display: flex; align-items: flex-start; gap: 6px; padding: 2px 2px; border-radius: 5px; }',
+    '.dsn-task { display: flex; align-items: center; gap: 6px; padding: 2px 2px; border-radius: 5px; touch-action: none; }',
     '.dsn-task:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.04)); }',
     '.dsn-task-check { width: 13px; height: 13px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--dsw-alias-state-business-primary, #4176e6); cursor: pointer; }',
     '.dsn-task-text { flex: 1 1 auto; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary, #0f1115);',
@@ -1095,9 +1225,24 @@
     '.dsn-task-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }',
     '.dsn-task-text { flex: 0 0 auto; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary, #0f1115);',
     '  word-break: break-word; min-width: 0; }',
-    '.dsn-task-time { font-size: 10px; line-height: 1.3; color: var(--dsw-alias-label-tertiary, #adb2b8); }',
+    '.dsn-task-time { flex: 0 0 auto; margin-left: auto; padding-left: 8px; text-align: right; white-space: nowrap;',
+    '  font-size: 10px; line-height: 1.3; color: var(--dsw-alias-label-tertiary, #adb2b8); font-variant-numeric: tabular-nums; }',
     '.dsn-task.is-dragging { opacity: 0.45; }',
+    '.dsn-task.is-dragging .dsn-task-time { opacity: 0.6; }',
     '.dsn-task.is-drop-before { box-shadow: inset 0 2px 0 var(--dsw-alias-state-business-primary, #4176e6); }',
+    '.dsn-task.is-drop-after { box-shadow: inset 0 -2px 0 var(--dsw-alias-state-business-primary, #4176e6); }',
+    'body.dsn-task-dragging, body.dsn-task-dragging * { cursor: grabbing !important; }',
+    /* checklist chips: one kind of to-do at a time in the aggregated view */
+    '.dsn-taskschips { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 1px 2px; }',
+    '.dsn-taskschip { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 22px;',
+    '  padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2, rgba(11,12,15,0.12)); border-radius: 999px;',
+    '  background: transparent; color: var(--dsw-alias-label-secondary, #6b7280); font-family: inherit; font-size: 11px;',
+    '  cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }',
+    '.dsn-taskschip:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(15,17,21,0.04)); color: var(--dsw-alias-label-primary, #0f1115); }',
+    '.dsn-taskschip.is-on { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4176e6) 12%, transparent);',
+    '  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4176e6) 42%, transparent);',
+    '  color: var(--dsw-alias-state-business-primary, #4176e6); font-weight: 600; }',
+    '.dsn-taskschip-count { font-size: 10px; opacity: 0.7; }',
     '.dsn-tasks--view .dsn-task-add { padding-top: 2px; }',
     '.dsn-tasks--view .dsn-checklist-title { font-size: 10.5px; }',
     '.dsn-tasks--view .dsn-checklist-new { display: none; }',

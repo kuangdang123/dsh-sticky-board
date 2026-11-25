@@ -41,6 +41,19 @@ DSN.apply = function (ctx) {
     return { sessionId: info.sessionId || null, sessionTitle: info.sessionTitle || '' }
   }
 
+  /**
+   * The same provenance, for notes typed straight into the board composer:
+   * those never travel through a capture surface, so they ask for it here.
+   */
+  DSN.currentSource = function currentSource() {
+    try {
+      return sessionInfo()
+    } catch (error) {
+      DSN.log('current source failed', error)
+      return null
+    }
+  }
+
   /* --------------------------- dictionaries -------------------------- */
   track(ctx.effect(function () {
     var offZh = null
