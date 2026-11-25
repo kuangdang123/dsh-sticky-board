@@ -1152,16 +1152,42 @@ function frame() {
       var groupSel = '.dsn-sheet .dsn-checklist[data-list-id="' + listId + '"]'
       var rows = qa(groupSel + ' .dsn-task')
       assert(rows.length === 2, 'expected two rows in the first checklist (' + rows.length + ')')
-      var topId = rows[0].getAttribute('data-task-id')
-      var bottomId = rows[1].getAttribute('data-task-id')
-      var transfer = new DataTransfer()
-      rows[1].dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }))
-      rows[0].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
-      rows[0].dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      var topRow0 = rows[0]
+      var bottomRow0 = rows[1]
+      var topId = topRow0.getAttribute('data-task-id')
+      var bottomId = bottomRow0.getAttribute('data-task-id')
+      var topBox = topRow0.getBoundingClientRect()
+      var bottomBox = bottomRow0.getBoundingClientRect()
+      function pointer(type, y, extra) {
+        var init = {
+          bubbles: true,
+          cancelable: true,
+          clientX: topBox.left + 12,
+          clientY: y,
+          button: 0,
+          buttons: type === 'pointerup' ? 0 : 1,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+        }
+        if (extra) Object.keys(extra).forEach(function (key) { init[key] = extra[key] })
+        return new PointerEvent(type, init)
+      }
+      bottomRow0.dispatchEvent(pointer('pointerdown', bottomBox.top + bottomBox.height / 2))
+      window.dispatchEvent(pointer('pointermove', bottomBox.top + bottomBox.height / 2 - 2))
+      window.dispatchEvent(pointer('pointermove', topBox.top + 1))
+      await sleep(60)
+      assert(q(groupSel + ' .dsn-task.is-drop-before'), 'the drop indicator never appeared while dragging')
+      window.dispatchEvent(pointer('pointerup', topBox.top + 1))
       await sleep(260)
       var reordered = noteById(noteId).tasks.filter(function (task) { return task.listId === listId })
       assert(reordered[0].id === bottomId && reordered[1].id === topId,
-        'dropping the second row onto the first did not reorder (' + reordered.map(function (task) { return task.text }).join(',') + ')')
+        'dragging the second row above the first did not reorder (' + reordered.map(function (task) { return task.text }).join(',') + ')')
+      assert(qa(groupSel + ' .dsn-task-time').every(function (node) {
+        var box = node.getBoundingClientRect()
+        var row = node.closest('.dsn-task').getBoundingClientRect()
+        return box.right > row.left + row.width * 0.6
+      }), 'the timestamp is not at the right edge of the row')
       var topRow = q(groupSel + ' .dsn-task')
       click(q('input[type="checkbox"]', topRow))
       await sleep(260)
@@ -1173,6 +1199,94 @@ function frame() {
       await sleep(180)
       store.actions.purgeNote(noteId)
       await sleep(140)
+    })
+
+    await step('the to-do tab filters by checklist and the composer keeps its source', async function () {
+      var first = ''
+      var second = ''
+      var savedId = ''
+      var board = window.__DSH_STICKY_BOARD__
+      var originalGet = board.bridge.get
+      var originalDescribe = board.describeSession
+      try {
+        openPanel()
+        store.actions.setView('board')
+        await sleep(140)
+        first = store.actions.addNote({ html: '<p>清单甲</p>', text: '清单甲' })
+        second = store.actions.addNote({ html: '<p>清单乙</p>', text: '清单乙' })
+        store.actions.addList(first, '发布前')
+        store.actions.addList(second, '发布前')
+        store.actions.addList(second, '发布后')
+        var firstList = noteById(first).lists[0].id
+        var secondLists = noteById(second).lists
+        var releaseBefore = secondLists.filter(function (list) { return list.title === '发布前' })[0].id
+        var releaseAfter = secondLists.filter(function (list) { return list.title === '发布后' })[0].id
+        store.actions.addTask(first, '甲一', firstList)
+        store.actions.addTask(second, '乙一', releaseBefore)
+        store.actions.addTask(second, '乙二', releaseAfter)
+        store.actions.setView('tasks')
+        await sleep(300)
+        var chips = qa('.dsn-tasksview .dsn-taskschip')
+        var titles = chips.map(function (chip) { return chip.textContent.trim() })
+        assert(chips.length >= 3, 'expected the 全部清单 chip plus one per checklist (' + titles.join(' | ') + ')')
+        assert(titles[0].indexOf('全部清单') === 0, 'the first chip is not 全部清单 (' + titles.join(' | ') + ')')
+        assert(titles.filter(function (title) { return title.indexOf('发布前') === 0 }).length === 1,
+          'the shared 发布前 checklist should be a single chip (' + titles.join(' | ') + ')')
+        assert(titles.filter(function (title) { return title.indexOf('发布后') === 0 }).length === 1,
+          'the 发布后 chip is missing (' + titles.join(' | ') + ')')
+        var allRows = qa('.dsn-tasksview .dsn-task').length
+        var releaseChip = chips.filter(function (chip) { return chip.textContent.indexOf('发布前') === 0 })[0]
+        assert(releaseChip, 'the 发布前 chip is missing')
+        click(releaseChip)
+        await sleep(240)
+        var texts = qa('.dsn-tasksview .dsn-task-text').map(function (node) { return node.textContent.trim() })
+        assert(texts.length === 2, 'the checklist filter kept the wrong rows (' + texts.join(',') + ')')
+        assert(texts.join(',').indexOf('甲一') >= 0 && texts.indexOf('乙二') < 0,
+          'a row from another checklist survived the filter (' + texts.join(',') + ')')
+        assert(qa('.dsn-tasksview .dsn-task').length < allRows,
+          'the filter did not narrow the list (' + allRows + ' rows before)')
+        click(chips[0])
+        await sleep(220)
+        assert(qa('.dsn-tasksview .dsn-task').length === allRows, 'clearing the filter lost rows')
+        store.actions.setView('board')
+        await sleep(160)
+
+        board.bridge.get = function () { return { sessionId: 's-composer', sessionTitle: '记一笔' } }
+        board.describeSession = function (info) {
+          return {
+            sessionId: info.sessionId,
+            sessionTitle: info.sessionTitle,
+            workspaceId: 'w-compose',
+            workspaceTitle: '桌面项目',
+            workspacePath: 'D:/proj',
+          }
+        }
+        var editor = q('.dsn-composer [contenteditable="true"]')
+        assert(editor, 'the composer has no editable area')
+        editor.focus()
+        editor.innerHTML = '<p>从输入框记一条</p>'
+        editor.dispatchEvent(new Event('input', { bubbles: true }))
+        await sleep(260)
+        click(q('.dsn-composer-foot .dsn-btn-primary'))
+        await sleep(300)
+        var newest = store.getSnapshot().notes.filter(function (note) { return note.text === '从输入框记一条' })[0]
+        assert(newest, 'the composer did not store the note')
+        savedId = newest.id
+        assert(newest.source && newest.source.sessionTitle === '记一笔',
+          'the composer note lost the Session half of its source')
+        assert(newest.source.workspaceTitle === '桌面项目',
+          'the composer note lost the workspace half of its source')
+        assert(q('.dsn-stream [data-note-id="' + savedId + '"] .dsn-note-source'),
+          'the board card shows no source chip for a composer note')
+      } finally {
+        board.bridge.get = originalGet
+        board.describeSession = originalDescribe
+        store.actions.setView('board')
+        if (savedId) store.actions.purgeNote(savedId)
+        if (first) store.actions.purgeNote(first)
+        if (second) store.actions.purgeNote(second)
+      }
+      await sleep(160)
     })
 
     /* --------------------------------------------------------------- PiP */

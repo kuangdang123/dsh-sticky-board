@@ -1283,6 +1283,95 @@ store.actions.purgeNote(taskOnlyId)
 store.actions.purgeNote(mixedId)
 store.actions.purgeNote(listNoteId)
 
+// ------------------------- the to-do view filters by checklist ------------
+const releaseA = store.actions.addNote({ html: '<p>清单甲</p>', text: '清单甲' })
+const releaseB = store.actions.addNote({ html: '<p>清单乙</p>', text: '清单乙' })
+const beforeListA = store.actions.addList(releaseA, '发布前')
+const beforeListB = store.actions.addList(releaseB, '发布前')
+const afterListB = store.actions.addList(releaseB, '发布后')
+store.actions.addTask(releaseA, '甲一', beforeListA)
+store.actions.addTask(releaseB, '乙一', beforeListB)
+store.actions.addTask(releaseB, '乙二', afterListB)
+flushSync(() => { store.actions.setView('tasks') })
+const chipNodes = Array.prototype.slice.call(document.querySelectorAll('.dsn-tasksview .dsn-taskschip'))
+check('the to-do view lists one chip per checklist name plus 全部清单', chipNodes.length === 3,
+  chipNodes.map((node) => node.textContent).join(' | '))
+check('the unfiltered to-do view lists every open item',
+  document.querySelectorAll('.dsn-tasksview .dsn-task').length === 3,
+  document.querySelectorAll('.dsn-tasksview .dsn-task').length)
+const beforeChip = chipNodes.filter((node) => node.textContent.indexOf('发布前') === 0)[0]
+check('each checklist chip shows its open count', !!beforeChip && beforeChip.textContent.indexOf('2') >= 0,
+  beforeChip && beforeChip.textContent)
+if (beforeChip) {
+  flushSync(() => { beforeChip.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+}
+const filteredTexts = Array.prototype.slice
+  .call(document.querySelectorAll('.dsn-tasksview .dsn-task-text'))
+  .map((node) => node.textContent.trim())
+check('a checklist chip shows only that kind of to-do',
+  filteredTexts.length === 2 && filteredTexts.indexOf('乙二') < 0, filteredTexts.join(','))
+const allChip = document.querySelector('.dsn-tasksview .dsn-taskschip')
+if (allChip) {
+  flushSync(() => { allChip.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+}
+check('clearing the checklist filter brings every row back',
+  document.querySelectorAll('.dsn-tasksview .dsn-task').length === 3,
+  document.querySelectorAll('.dsn-tasksview .dsn-task').length)
+flushSync(() => { store.actions.setView('board') })
+store.actions.purgeNote(releaseA)
+store.actions.purgeNote(releaseB)
+
+// ------------------------- composer notes remember their source -----------
+const realComposerGet = DSN.bridge.get
+const realComposerDescribe = DSN.describeSession
+DSN.bridge.get = () => ({ sessionId: 's-compose', sessionTitle: '记一笔' })
+DSN.describeSession = (info) => ({
+  sessionId: info.sessionId,
+  sessionTitle: info.sessionTitle,
+  workspaceId: 'w-compose',
+  workspaceTitle: '桌面项目',
+  workspacePath: 'D:/proj',
+})
+let composerSourceNote = null
+try {
+  const composerInput = document.querySelector('.dsn-composer [contenteditable="true"]')
+  check('the composer is back on the board for the source check', !!composerInput)
+  if (composerInput) {
+    composerInput.focus()
+    composerInput.innerHTML = '<p>输入框记的</p>'
+    flushSync(() => {
+      composerInput.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    const composerSubmit = await waitFor(() => {
+      const button = document.querySelector('.dsn-composer .dsn-btn-primary')
+      return button && button.disabled === false ? button : null
+    })
+    if (composerSubmit) {
+      flushSync(() => { composerSubmit.dispatchEvent(new window.MouseEvent('click', { bubbles: true })) })
+    }
+    composerSourceNote = store.getSnapshot().notes
+      .filter((note) => String(note.text).indexOf('输入框记的') >= 0)[0]
+  }
+  check('a note typed straight into the composer carries a source', !!composerSourceNote && !!composerSourceNote.source,
+    composerSourceNote && JSON.stringify(composerSourceNote.source))
+  check('the composer source names both the workspace and the session',
+    !!composerSourceNote && composerSourceNote.source.workspaceTitle === '桌面项目'
+    && composerSourceNote.source.sessionTitle === '记一笔',
+    composerSourceNote && JSON.stringify(composerSourceNote.source))
+  const composerCard = composerSourceNote
+    ? document.querySelector('[data-note-id="' + composerSourceNote.id + '"]')
+    : null
+  check('the card of a composer note shows the source chip',
+    !!composerCard && !!composerCard.querySelector('.dsn-note-source')
+    && composerCard.textContent.indexOf('桌面项目') >= 0,
+    composerCard ? composerCard.textContent.slice(0, 80) : 'no card')
+} finally {
+  DSN.bridge.get = realComposerGet
+  DSN.describeSession = realComposerDescribe
+  if (composerSourceNote) store.actions.purgeNote(composerSourceNote.id)
+}
+flushSync(() => {})
+
 // ------------------------------------------------ autosave while editing ---
 const autosaveId = store.actions.addNote({ html: '<p>自动保存前</p>', text: '自动保存前' })
 flushSync(() => {})
