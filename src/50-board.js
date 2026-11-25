@@ -776,6 +776,14 @@ DSN.Composer = function Composer(props) {
     var html = String(draft || '')
     var payload = { html: html, text: boardHtmlText(html) }
     if (props.sectionId) payload.sectionId = props.sectionId
+    var source = null
+    try {
+      source = typeof DSN.currentSource === 'function' ? DSN.currentSource() : null
+    } catch (error) {
+      DSN.log('composer source failed', error)
+      source = null
+    }
+    if (source) payload.source = source
     store.actions.addNote(payload)
     store.actions.setView('board')
     setDraft('')
