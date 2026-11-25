@@ -8374,6 +8374,10 @@ if (typeof DSN.addCss === 'function') DSN.addCss('board', BOARD_CSS)
       if (event.button && event.button !== 0) return
       var origin = event.target
       if (origin && typeof origin.closest === 'function' && origin.closest('input, button, textarea, a')) return
+      /* Claim the gesture: without this the browser starts selecting the row
+       * text while the pointer moves, and the selection flickers behind the
+       * dragged row. */
+      if (event.cancelable) event.preventDefault()
       var listId = task.listId || DSN.DEFAULT_LIST_ID
       var startX = event.clientX
       var startY = event.clientY
