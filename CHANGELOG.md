@@ -22,6 +22,8 @@
 - 排序不再依赖 `dataTransfer` 与 MIME 常量：`TaskList` 自己维护拖拽状态（`rowEntries` / `dropTarget` / `beginRowDrag`），只在松手时调用一次 `moveTask`；`moveTask(noteId, taskId, beforeId)` 的语义仍是「插到 `beforeId` 之前，`null` 表示末尾」。
 - 新增 `DSN.currentSource()`（`src/90-apply.js`），复用捕获链路的 `sessionInfo()`；`DSN.Composer.save()` 用它补上 `source`。
 - 测试：jsdom 冒烟 231 项（新增清单筛选、输入框来源等 9 项），Host 39 项、同步 18 项、真实 Chrome 41 项 × 亮/暗两套主题全部通过；端到端用例里的排序断言改成真实指针事件，并加了一条「时间必须落在行右侧 40% 内」的断言。
+- 测试工程：`tests/smoke.mjs`、`tests/sync.mjs` 不再写死 DSH `.pnpm` 里的 React 18 绝对路径，改由 `tests/deps.mjs` 统一解析（环境变量 → 仓库 `node_modules` → DSH `.pnpm`；react 与 react-dom 同主版本取最高），两个套件在 React 19.3.1（与当前 DSH Web 的运行时一致）下 231 项与 18 项全部通过，stderr 也不再刷 React 的旧 IE input polyfill 报错。
+- 文档：`CONTRACT.md` 的片段清单补齐到 19 个（`25-sync` / `55-note-extra` / `58-history` / `65-drop` / `68-float` / `85-inline`），并补上这六个片段的导出约定；README 的开发章节写明测试依赖如何解析与覆盖。
 
 ## 1.9.0
 

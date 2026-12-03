@@ -72,6 +72,8 @@ node tests/browser.mjs  # real Chrome end-to-end self-test (41 checks, light and
 node tests/browser.mjs --dark
 ```
 
+The React / react-dom / jsdom the tests run on are not installed here: `tests/deps.mjs` looks in this repo's `node_modules` first, then borrows the local DSH checkout's `.pnpm` (react and react-dom must share a major version; the highest one wins, currently 19.x, matching the DSH Web runtime). Point `DSN_TEST_REACT` / `DSN_TEST_REACT_DOM` / `DSN_TEST_JSDOM` at specific package directories, or set `DSH_REPO` when the checkout lives elsewhere.
+
 `tests/visual/index.html` is the visual debugging harness (`?theme=dark`, `?chip=1`, `?surface=1`, `?drop=1`, `?float=1`, `?panel=520x800`, `?panel=0`, `?selftest=1`, `?diag=1`). Screenshots are taken with `tests/visual/cdp-shot.mjs`, which waits for a selector and drives Chrome over the DevTools protocol; `chrome --headless --screenshot` fires before floating layers commit and misses them.
 
 ## Compatibility and limits

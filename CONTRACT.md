@@ -7,11 +7,13 @@ composer or into a picture-in-picture always-on-top window.
 
 The plugin is authored as **one single plain-JavaScript browser bundle**:
 `window.__ModuleLoader__.load({ id: 'dsh-sticky-board', factory(require) { ... } })`.
-`src/*.js` are fragments of that one factory body, concatenated in this order:
+`src/*.js` are fragments of that one factory body, concatenated in this order (the
+`ORDER` array in `build.mjs` is authoritative):
 
 ```
-00-head.js 10-core.js 15-i18n.js 20-model.js 30-content.js 40-styles.js
-45-panel.js 50-board.js 60-capture.js 70-pip.js 80-sidebar.js 90-apply.js 95-tail.js
+00-head.js 10-core.js 15-i18n.js 20-model.js 25-sync.js 30-content.js 40-styles.js
+45-panel.js 50-board.js 55-note-extra.js 58-history.js 60-capture.js 65-drop.js
+68-float.js 70-pip.js 80-sidebar.js 85-inline.js 90-apply.js 95-tail.js
 ```
 
 Build: `node build.mjs` (run from `D:\Desktop\dsh-sticky-board`). It writes `client.js`.
@@ -264,15 +266,18 @@ DSN.installCapture({ ctx, store, t, getSession }) -> disposer
       collapse the selection and hide the chip. Also copy? No.
     - Alt+Shift+S does the same for the current selection anywhere in the document.
     - Alt+Shift+N calls store.actions.toggleOpen() (unless the event target is editable).
-    - installs the 'contextmenu' text-interaction definition:
+    - installs the text-interaction definition:
         ctx.uiConversation.interactions.register({ id: 'dsh-sticky-board', onInteraction(request) {
-          if (request.trigger !== 'contextmenu') return;      // never steal the selection trigger
-          ... request.open() when there is a selection ...
+          if (request.hasSelection === false) return;
+          request.open() when there is a selection          // both 'selection' and 'contextmenu'
         }})
-      and the matching surface component registered in the slot
-      'conversation.chat.text-interaction' with key 'dsh-sticky-board' (it renders the "存便签" button,
-      reading the same capture path). Never call request.open() for trigger 'selection' — the
-      built-in "引用文本" owns that and only the first definition that calls open() wins.
+      and the matching surface component in the slot 'conversation.chat.text-interaction'.
+      The surface is registered twice (see `90-apply.js`): key 'quote' with priority -10 shadows the
+      built-in "引用文本" cell so the two-action menu (引用文本 + 存便签) replaces the single
+      built-in button, and key 'dsh-sticky-board' covers the context menu and any host build where
+      the built-in definition is absent. This is deliberate: the surface renders the host quote
+      action itself, so nothing of the built-in feature is lost. Only the definition that calls
+      `request.open()` first wins, so do not add a third definition for the same gesture.
 DSN.bridge
     { get() -> { sessionId, sessionTitle } | null,
       insert(html, text, t) -> Promise<boolean>,   // insert into the active session composer
@@ -329,6 +334,35 @@ DSN.registerBetterSidebarTab({ ctx, store, t }) -> disposer|null
     component: (props) => h(DSN.NotesApp, { store, t, bridge: DSN.bridge, ctx }) };
     guard every call in try/catch (the service is third-party and may change).
 ```
+
+### Fragments added after this contract was written
+
+These files came later; `build.mjs`'s `ORDER` array decides where they sit, and the
+`must not be edited` list in the header predates them.
+
+- `src/25-sync.js` — durable mirror to the Host file. Exports `DSN.syncStatus`,
+  `DSN.mergeStates(local, remote, t)`, `DSN.installSync({ store, t })`,
+  `DSN.useSyncStatus()`, `DSN.SyncStatus`. Sections union by id (the local copy wins a
+  duplicate); notes resolve by `updatedAt` — a delete is an edit, so a later delete wins —
+  while `tasks`, `lists`, `comments` and version history union by id. UI state stays local.
+  PUTs are debounced, retried, and fall back to browser-only storage with the footer pill
+  reporting which copy is live.
+- `src/55-note-extra.js` — note extras: priority (`DSN.PRIORITY_META`, `DSN.priorityMeta`,
+  `DSN.PriorityPill`, `DSN.PrioritySelect`), the themed `DSN.SelectMenu`, checklists
+  (`DSN.TaskRow`, `DSN.TaskList`, `DSN.TaskAdder`), comments (`DSN.CommentThread`), the
+  detail overlay (`DSN.NoteSheet`) and the cross-note to-do view (`DSN.TasksView`).
+- `src/58-history.js` — version history UI and sweeper: `DSN.HistoryPanel({ store, t, note })`
+  and `DSN.installHistory({ store, t })`, which closes a note's ten-minute window on a timer
+  and again on `pagehide`.
+- `src/65-drop.js` — dropping a card back into the composer: `DSN.htmlToMarkdown(html)` and
+  `DSN.installNoteDrop({ store, t })`. The document-level handler sorts every drop into three
+  modes: composer = insert, our own UI = ignore, anywhere else = float.
+- `src/68-float.js` — detached note windows: `DSN.floaterViewport()`,
+  `DSN.floaterRectAt(point, existing)`, `DSN.openFloater(options)`, `DSN.Floater` and
+  `DSN.FloaterLayer`. Geometry lives in `ui.floaters`.
+- `src/85-inline.js` — entries inside the transcript: `DSN.replySeat`, `DSN.replyHtml`,
+  `DSN.saveReplyToNotes`, `DSN.ReplyActionButton`, `DSN.imageNoteSource`,
+  `DSN.saveImageNote`, `DSN.registerReplyAction`, `DSN.registerImageMenu`.
 
 ### `src/90-apply.js`, `src/95-tail.js` — written by the Lead (do not edit).
 
