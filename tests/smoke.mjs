@@ -7,22 +7,27 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInThisContext } from 'node:vm'
 
+import { resolveTestDeps } from './deps.mjs'
+
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
-const REPO = 'D:\\Desktop\\deepseek-harness\\node_modules\\.pnpm'
-
-const reactPath = join(REPO, 'react@18.3.1', 'node_modules', 'react')
-const reactDomPath = join(REPO, 'react-dom@18.3.1_react@18.3.1', 'node_modules', 'react-dom')
-const jsdomPath = join(REPO, 'jsdom@29.1.1_@noble+hashes@2.4.0', 'node_modules', 'jsdom')
+// react / react-dom / jsdom 由 tests/deps.mjs 统一解析（环境变量 → 仓库
+// node_modules → DSH 的 .pnpm；React 与 react-dom 同主版本，优先最高版本）。
+const deps = resolveTestDeps()
+const { React, ReactDOMClient, ReactDOM, JSDOM } = deps
 
 const requireFromRoot = createRequire(join(root, 'package.json'))
-const { JSDOM } = requireFromRoot(jsdomPath)
 
 const dom = new JSDOM('<!doctype html><html data-theme="light"><head></head><body><div id="host"></div></body></html>', {
   url: 'http://127.0.0.1:3080/',
   pretendToBeVisual: true,
 })
 const { window } = dom
+// React 19's development build still probes the legacy IE input polyfill, and a
+// jsdom element has no `attachEvent`: the probe throws three harmless
+// TypeErrors to stderr on every run. Give the DOM the two no-op methods.
+window.HTMLElement.prototype.attachEvent = window.HTMLElement.prototype.attachEvent || function attachEvent() {}
+window.HTMLElement.prototype.detachEvent = window.HTMLElement.prototype.detachEvent || function detachEvent() {}
 
 const failures = []
 const passes = []
@@ -89,9 +94,7 @@ try {
 } catch (error) { /* ignore */ }
 
 // --------------------------------------------------------------- loader ----
-const React = requireFromRoot(reactPath)
-const ReactDOMClient = requireFromRoot(join(reactDomPath, 'client.js'))
-const { flushSync } = requireFromRoot(reactDomPath)
+const { flushSync } = ReactDOM
 let entry = null
 window.__ModuleLoader__ = { load(spec) { entry = spec } }
 
@@ -104,7 +107,7 @@ check('module id is the package name', entry.id === 'dsh-sticky-board', String(e
 const fakeRequire = (name) => {
   if (name === 'react') return React
   if (name === 'react-dom/client') return ReactDOMClient
-  if (name === 'react-dom') return requireFromRoot(reactDomPath)
+  if (name === 'react-dom') return ReactDOM
   throw new Error('unexpected require: ' + name)
 }
 const mod = entry.factory(fakeRequire)
